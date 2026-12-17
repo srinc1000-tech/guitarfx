@@ -532,6 +532,9 @@ function init() {
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
   $('btnStart').addEventListener('click', startAudio);
+  const setSide = (c) => { document.querySelector('.stage').classList.toggle('collapsed', c); store.set('gfx.sideCollapsed', c); };
+  setSide(store.get('gfx.sideCollapsed', false));
+  $('sideToggle').addEventListener('click', () => setSide(!document.querySelector('.stage').classList.contains('collapsed')));
   $('btnFull').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : goFullscreen()));
   $('btnDelPreset').addEventListener('click', deletePreset);
   $('btnExportPreset').addEventListener('click', exportPresets);

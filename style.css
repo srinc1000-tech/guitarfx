@@ -304,3 +304,21 @@ button.small { padding: 5px 9px; font-size: 12px; }
 .pedal.amp .ampfoot { margin-top: 5px; }
 .pedal.amp .fs { width: 42px; height: 42px; margin-top: 0; }
 .knobs { gap: 6px 8px; }
+
+/* ---- collapsible looper panel + snap scrolling */
+.stage { grid-template-columns: 1fr auto; }
+.side { width: 214px; position: relative; padding-top: 6px; }
+.sidetab { position: absolute; top: 6px; left: 6px; width: 28px; height: 28px; padding: 0; border-radius: 6px; display: grid; place-items: center; z-index: 2; color: var(--fluid); }
+.sidetab i { width: 9px; height: 9px; border-right: 2.5px solid currentColor; border-bottom: 2.5px solid currentColor; transform: rotate(-45deg); margin-left: -3px; }
+.looper .lhead { padding-left: 34px; }
+.ringwrap { width: 118px; height: 118px; }
+.stage.collapsed .side { width: 74px; padding: 6px 6px; align-items: center; }
+.stage.collapsed .sidetab { position: static; margin-bottom: 4px; }
+.stage.collapsed .sidetab i { transform: rotate(135deg); margin-left: 3px; }
+.stage.collapsed .metro, .stage.collapsed .lhead, .stage.collapsed .lbtns, .stage.collapsed .mini { display: none; }
+.stage.collapsed .ringwrap { width: 62px; height: 62px; }
+.stage.collapsed .lmain { inset: 6px; font-size: 10px; letter-spacing: 0.5px; border-width: 2px; }
+.stage.collapsed .looper::after { content: ""; }
+.board { scroll-snap-type: x proximity; scroll-padding-left: 16px; }
+.pedal { scroll-snap-align: start; }
+@media (orientation: portrait) { .side { width: auto; } .sidetab { display: none; } .stage.collapsed .side { width: auto; } }
