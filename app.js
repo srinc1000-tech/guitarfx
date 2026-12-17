@@ -572,6 +572,19 @@ function init() {
   $('lClear').addEventListener('click', () => loopCmd('clear'));
   $('lExport').addEventListener('click', () => (ctx ? send({ type: 'exportLoop' }) : toast('Power up first (top-right button)')));
   updateLooper(loopInfo);
-  if (!STANDALONE && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!STANDALONE && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    // a new version took over: reload once so its files are used (skip while audio is running)
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      if (ctx && ctx.state === 'running') { toast('Update ready. Close and reopen the app to use it.', 5000); return; }
+      reloaded = true; location.reload();
+    });
+  }
 }
 init();
