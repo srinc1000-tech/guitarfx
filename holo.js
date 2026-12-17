@@ -97,74 +97,94 @@ const Holo = (() => {
     return { boxes, FACES };
   })();
 
+  // Hopper bismuth: many thin square terraces stepping down into a funnel, seen nearly from above,
+  // with a rainbow oxide sheen (gold/rose outside, violet -> blue -> teal toward the centre).
+  const HOPPERS = [
+    { ox: 0, oz: 0, oy: 0, A: 1.0, N: 24, spin: 0, twist: 0.012 },
+    { ox: -1.12, oz: 0.5, oy: -0.16, A: 0.46, N: 12, spin: 0.35, twist: -0.015 },
+    { ox: 1.05, oz: -0.8, oy: -0.18, A: 0.42, N: 11, spin: -0.5, twist: 0.02 },
+    { ox: 0.55, oz: 1.12, oy: -0.14, A: 0.34, N: 9, spin: 0.25, twist: 0.0 },
+  ];
+  const IRI = [[46, 95, 60], [30, 95, 62], [338, 85, 66], [300, 70, 62], [262, 75, 62], [222, 85, 60], [195, 85, 55], [172, 70, 50]];
+  function iri(u) {
+    u = Math.max(0, Math.min(IRI.length - 1.001, u));
+    const i = Math.floor(u), f = u - i, a = IRI[i], b = IRI[i + 1];
+    let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
+    return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  }
   function drawBismuth(g, W, H, t, alpha) {
     if (alpha <= 0.001) return;
-    const cx = W / 2, cy = H * 0.56, sc = Math.min(W, H) * 0.27 * S.size;
-    const an = t / 2600, ca = Math.cos(an), sa = Math.sin(an);
-    const tl = 0.62, ct = Math.cos(tl), st = Math.sin(tl);
-    const faces = [];
-    for (const b of BIS.boxes) {
-      const cr = b.cr, cr0 = Math.cos(cr.rot), sr0 = Math.sin(cr.rot);
-      const corners = [];
-      for (let i = 0; i < 8; i++) {
-        let x = (i & 1) ^ ((i >> 1) & 1) ? b.x1 : b.x0; // 0:x0 1:x1 2:x1 3:x0 pattern
-        x = [b.x0, b.x1, b.x1, b.x0, b.x0, b.x1, b.x1, b.x0][i];
-        const y = i < 4 ? b.y0 : b.y1;
-        const z = [b.z0, b.z0, b.z1, b.z1, b.z0, b.z0, b.z1, b.z1][i];
-        // crystal's own rotation + position, then cluster rotation, then camera tilt (looking down)
-        let px = x * cr0 + z * sr0 + cr.ox, pz = -x * sr0 + z * cr0 + cr.oz, py = y + cr.oy + 0.35;
-        const x1 = px * ca + pz * sa, z1 = -px * sa + pz * ca;
-        const y2 = py * ct - z1 * st, z2 = py * st + z1 * ct;
-        const f = 4 / (4 + z2);
-        corners.push([cx + x1 * f * sc, cy - y2 * f * sc, z2]);
-      }
-      // corners 0-3 bottom (y0), 4-7 top (y1); fix face index lists to this layout
-      const F = [[[4, 5, 6, 7], 0], [[0, 3, 2, 1], 2], [[0, 1, 5, 4], 1], [[2, 3, 7, 6], 1], [[1, 2, 6, 5], 1], [[3, 0, 4, 7], 1]];
-      for (const [idx, type] of F) {
-        const p = idx.map((i) => corners[i]);
-        let area = 0; for (let i = 0; i < 4; i++) { const q = p[i], r = p[(i + 1) % 4]; area += q[0] * r[1] - r[0] * q[1]; }
-        if (area >= 0) continue; // back face
-        faces.push({ p, type, z: (p[0][2] + p[1][2] + p[2][2] + p[3][2]) / 4, b });
-      }
-    }
-    faces.sort((a, b) => b.z - a.z);
+    const cx = W / 2, cy = H * 0.52, sc = Math.min(W, H) * 0.33 * S.size;
+    const an = 0.55 + t / 5200, tl = 1.0 + 0.06 * Math.sin(t / 2300);
+    const ca = Math.cos(an), sa = Math.sin(an), ct = Math.cos(tl), st = Math.sin(tl);
+    const proj = (x, y, z) => {
+      const x1 = x * ca + z * sa, z1 = -x * sa + z * ca;
+      const y2 = y * ct - z1 * st, z2 = y * st + z1 * ct, f = 4 / (4 + z2);
+      return [cx + x1 * f * sc, cy - y2 * f * sc, z2];
+    };
+    const polyArea = (p) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[i], r = p[(i + 1) % p.length]; a += q[0] * r[1] - r[0] * q[1]; } return a; };
+    const path = (p) => { g.beginPath(); g.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) g.lineTo(p[i][0], p[i][1]); g.closePath(); };
     const prevA = g.globalAlpha;
     g.globalAlpha = alpha;
     g.globalCompositeOperation = 'source-over';
-    // soft iridescent glow behind the cluster
-    const halo = g.createRadialGradient(cx, cy, sc * 0.1, cx, cy, sc * 1.8);
-    halo.addColorStop(0, 'rgba(190,90,255,0.35)'); halo.addColorStop(0.5, 'rgba(40,160,255,0.12)'); halo.addColorStop(1, 'rgba(0,0,0,0)');
+    const halo = g.createRadialGradient(cx, cy, sc * 0.05, cx, cy, sc * 1.6);
+    halo.addColorStop(0, 'rgba(120,90,255,0.30)'); halo.addColorStop(0.45, 'rgba(255,120,190,0.10)'); halo.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = halo; g.fillRect(0, 0, W, H);
-    g.lineJoin = 'round'; g.lineWidth = Math.max(1, W / 900);
-    // bismuth oxide colors: gold -> rose -> violet -> steel blue -> teal -> green-gold
-    const OX = [[44, 85, 55], [28, 80, 52], [335, 70, 58], [290, 55, 55], [225, 70, 55], [190, 75, 50], [160, 60, 48], [60, 75, 55]];
-    const ox = (u) => { u = ((u % OX.length) + OX.length) % OX.length; const i = Math.floor(u), f = u - i, a = OX[i], b = OX[(i + 1) % OX.length];
-      let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
-      return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; };
-    for (const fc of faces) {
-      const b = fc.b;
-      const [h, sat, l0] = ox(b.k * 0.85 + b.c * 1.9 + 0.5 * Math.sin(t / 1100 + b.k * 0.6));
-      const shade = fc.type === 0 ? 1.18 : fc.type === 2 ? 0.45 : 0.78 + 0.12 * Math.sin(t / 800 + b.k);
-      const L = Math.min(80, l0 * shade);
-      // metallic sheen: gradient across the face with a shifted second hue
-      const gr = g.createLinearGradient(fc.p[0][0], fc.p[0][1], fc.p[2][0], fc.p[2][1]);
-      gr.addColorStop(0, `hsl(${h},${sat}%,${Math.min(88, L + 18)}%)`);
-      gr.addColorStop(0.55, `hsl(${(h + 25) % 360},${sat}%,${L}%)`);
-      gr.addColorStop(1, `hsl(${(h + 55) % 360},${sat - 10}%,${Math.max(8, L - 16)}%)`);
-      g.fillStyle = gr;
-      g.strokeStyle = `hsla(${h},60%,88%,${fc.type === 0 ? 0.7 : 0.3})`;
-      g.beginPath(); g.moveTo(fc.p[0][0], fc.p[0][1]);
-      for (let i = 1; i < 4; i++) g.lineTo(fc.p[i][0], fc.p[i][1]);
-      g.closePath(); g.fill(); g.stroke();
+    g.lineJoin = 'round';
+    const lw = Math.max(1, W / 1100);
+    // small crystals first (they sit lower, tucked behind), the big one last
+    const order = HOPPERS.map((h, i) => ({ h, i })).slice(1).concat([{ h: HOPPERS[0], i: 0 }]);
+    for (const { h, i: ci } of order) {
+      const step = h.A / (h.N + 3), rise = h.A * 0.035;
+      const sq = (a, y, k) => { // square of half-size a at height y, twisted a little per level
+        const r = h.spin + k * h.twist, c = Math.cos(r), s = Math.sin(r);
+        return [[-a, -a], [a, -a], [a, a], [-a, a]].map(([x, z]) => proj(h.ox + x * c + z * s, h.oy + y, h.oz - x * s + z * c));
+      };
+      // outer walls down to a base
+      const top0 = sq(h.A, 0, 0), base = sq(h.A * 0.97, -rise * 5, 0);
+      for (let e = 0; e < 4; e++) {
+        const p = [top0[e], top0[(e + 1) % 4], base[(e + 1) % 4], base[e]];
+        if (polyArea(p) > 0) continue;
+        const [hh, ss, ll] = iri(1.5 + e * 0.6 + ci);
+        g.fillStyle = `hsl(${hh},${ss}%,${ll * 0.45}%)`; path(p); g.fill();
+      }
+      // terraces, outside in; each level is lower and smaller
+      for (let k = 0; k <= h.N; k++) {
+        const a = h.A - k * step, y = -k * rise;
+        const top = sq(a, y, k);
+        // diagonal rainbow sheen across the face, shifting inward and with time
+        const u = (k / h.N) * 6.2 + 0.4 * Math.sin(t / 1500 + ci);
+        const [h1, s1, l1] = iri(u), [h2, s2, l2] = iri(u + 1.1), [h3, s3, l3] = iri(Math.max(0, u - 0.9));
+        const gr = g.createLinearGradient(top[0][0], top[0][1], top[2][0], top[2][1]);
+        gr.addColorStop(0, `hsl(${h3},${s3}%,${Math.min(85, l3 + 10)}%)`);
+        gr.addColorStop(0.5, `hsl(${h1},${s1}%,${l1}%)`);
+        gr.addColorStop(1, `hsl(${h2},${s2}%,${Math.max(20, l2 - 8)}%)`);
+        g.fillStyle = gr; path(top); g.fill();
+        // bright rim on each terrace edge
+        g.strokeStyle = `hsla(${h1},100%,90%,0.55)`; g.lineWidth = lw; path(top); g.stroke();
+        if (k === h.N) break;
+        // inner step walls (visible only on the far side of the funnel)
+        const a2 = a - step, inTop = sq(a2, y, k + 1), inBot = sq(a2, y - rise, k + 1);
+        for (let e = 0; e < 4; e++) {
+          const p = [inTop[e], inTop[(e + 1) % 4], inBot[(e + 1) % 4], inBot[e]];
+          if (polyArea(p) < 0) continue;
+          g.fillStyle = `hsl(${(h2 + 20) % 360},${s2}%,${l2 * 0.38}%)`; path(p); g.fill();
+        }
+      }
     }
-    // twinkles on the rims
+    // glints that wander around the rims
     g.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 14; i++) {
-      const fc = faces[(i * 37 + ((t / 260) | 0) * 13) % faces.length]; if (!fc || fc.type !== 0) continue;
-      const tw = 0.5 + 0.5 * Math.sin(t / 180 + i * 2.1), x = fc.p[0][0], y = fc.p[0][1], r = sc * 0.05 * tw;
-      const sg = g.createRadialGradient(x, y, 0, x, y, r);
-      sg.addColorStop(0, 'rgba(255,255,255,0.95)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = sg; g.fillRect(x - r, y - r, r * 2, r * 2);
+    for (let i = 0; i < 10; i++) {
+      const h = HOPPERS[i % HOPPERS.length], k = (i * 5 + ((t / 400) | 0)) % h.N, e = i % 4;
+      const a = h.A - k * (h.A / (h.N + 3)), fr = 0.5 + 0.5 * Math.sin(t / 700 + i);
+      const corners = [[-a, -a], [a, -a], [a, a], [-a, a]], c0 = corners[e], c1 = corners[(e + 1) % 4];
+      const r = h.spin + k * h.twist, c = Math.cos(r), s = Math.sin(r);
+      const x = c0[0] + (c1[0] - c0[0]) * fr, z = c0[1] + (c1[1] - c0[1]) * fr;
+      const [px, py] = proj(h.ox + x * c + z * s, h.oy - k * h.A * 0.035, h.oz - x * s + z * c);
+      const rad = sc * 0.045 * (0.6 + 0.4 * Math.sin(t / 160 + i * 1.7));
+      const sg = g.createRadialGradient(px, py, 0, px, py, rad);
+      sg.addColorStop(0, 'rgba(255,255,255,0.9)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = sg; g.fillRect(px - rad, py - rad, rad * 2, rad * 2);
     }
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = prevA;
