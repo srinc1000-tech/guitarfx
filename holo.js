@@ -216,17 +216,24 @@ const Holo = (() => {
   function start() { if (running) return; running = true; last = performance.now(); raf = requestAnimationFrame(frame); }
   function stop() { running = false; cancelAnimationFrame(raf); }
 
+  let external = null; // native app: () => ({ level, bass, high }) RMS values from the C++ engine
+  function attachExternal(fn) { external = fn; }
   function readAudio(dt) {
-    if (!analyser) { level *= 0.95; return; }
-    analyser.getFloatTimeDomainData(tbuf);
-    let sum = 0; for (let i = 0; i < tbuf.length; i++) sum += tbuf[i] * tbuf[i];
-    const rms = Math.sqrt(sum / tbuf.length);
+    let rms, b, h;
+    if (external) {
+      const m = external() || {};
+      rms = m.level || 0; b = Math.min(1, (m.bass || 0) * 5); h = Math.min(1, (m.high || 0) * 14);
+    } else if (analyser) {
+      analyser.getFloatTimeDomainData(tbuf);
+      let sum = 0; for (let i = 0; i < tbuf.length; i++) sum += tbuf[i] * tbuf[i];
+      rms = Math.sqrt(sum / tbuf.length);
+      analyser.getByteFrequencyData(fbuf);
+      const binHz = analyser.context.sampleRate / analyser.fftSize;
+      const band = (lo, hi) => { let s = 0, n = 0; for (let i = Math.floor(lo / binHz); i <= Math.ceil(hi / binHz) && i < fbuf.length; i++) { s += fbuf[i]; n++; } return n ? s / n / 255 : 0; };
+      b = band(60, 250); h = band(2500, 8000);
+    } else { level *= 0.95; return; }
     const target = Math.min(1, rms * 4 * (0.4 + S.react * 1.6));
     level += (target - level) * (target > level ? 0.5 : 0.06);
-    analyser.getByteFrequencyData(fbuf);
-    const binHz = analyser.context.sampleRate / analyser.fftSize;
-    const band = (lo, hi) => { let s = 0, n = 0; for (let i = Math.floor(lo / binHz); i <= Math.ceil(hi / binHz) && i < fbuf.length; i++) { s += fbuf[i]; n++; } return n ? s / n / 255 : 0; };
-    const b = band(60, 250), h = band(2500, 8000);
     bass += (b - bass) * (b > bass ? 0.4 : 0.08);
     high += (h - high) * (h > high ? 0.4 : 0.1);
     // picked-note transient -> neural firing wave
@@ -380,7 +387,7 @@ const Holo = (() => {
   }
 
   return {
-    S, init, attachAudio, setPreview, update, applyTransform, save,
+    S, init, attachAudio, attachExternal, setPreview, update, applyTransform, save,
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
   };

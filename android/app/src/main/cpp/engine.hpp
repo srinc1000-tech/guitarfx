@@ -1,0 +1,586 @@
+// Brain Jar FX — native DSP engine.
+// Line-by-line port of web/engine.js so the native app sounds identical to the web version.
+// Real-time safe: no allocation, locks or system calls inside process().
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace gfx {
+
+static constexpr double TWO_PI = 6.283185307179586;
+inline double dbToLin(double d) { return std::pow(10.0, d / 20.0); }
+inline double clampd(double x, double a, double b) { return x < a ? a : (x > b ? b : x); }
+inline double coefFor(double sec, double fs) { return 1.0 - std::exp(-1.0 / (std::max(sec, 1e-5) * fs)); }
+
+// ---------------------------------------------------------------- Biquad (RBJ cookbook)
+enum class Bq { LP, HP, PEAK, LSHELF, HSHELF };
+struct Biquad {
+  double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+  void set(Bq type, double fs, double f, double Q = 0.7071, double gainDb = 0) {
+    f = clampd(f, 10, fs * 0.45);
+    const double A = std::pow(10.0, gainDb / 40.0), w0 = TWO_PI * f / fs;
+    const double cw = std::cos(w0), sw = std::sin(w0), alpha = sw / (2 * Q);
+    double B0, B1, B2, A0, A1, A2;
+    switch (type) {
+      case Bq::LP: B0 = (1 - cw) / 2; B1 = 1 - cw; B2 = B0; A0 = 1 + alpha; A1 = -2 * cw; A2 = 1 - alpha; break;
+      case Bq::HP: B0 = (1 + cw) / 2; B1 = -(1 + cw); B2 = B0; A0 = 1 + alpha; A1 = -2 * cw; A2 = 1 - alpha; break;
+      case Bq::PEAK: B0 = 1 + alpha * A; B1 = -2 * cw; B2 = 1 - alpha * A; A0 = 1 + alpha / A; A1 = -2 * cw; A2 = 1 - alpha / A; break;
+      case Bq::LSHELF: {
+        const double s = 2 * std::sqrt(A) * alpha;
+        B0 = A * ((A + 1) - (A - 1) * cw + s); B1 = 2 * A * ((A - 1) - (A + 1) * cw); B2 = A * ((A + 1) - (A - 1) * cw - s);
+        A0 = (A + 1) + (A - 1) * cw + s; A1 = -2 * ((A - 1) + (A + 1) * cw); A2 = (A + 1) + (A - 1) * cw - s; break;
+      }
+      case Bq::HSHELF: default: {
+        const double s = 2 * std::sqrt(A) * alpha;
+        B0 = A * ((A + 1) + (A - 1) * cw + s); B1 = -2 * A * ((A - 1) + (A + 1) * cw); B2 = A * ((A + 1) + (A - 1) * cw - s);
+        A0 = (A + 1) - (A - 1) * cw + s; A1 = 2 * ((A - 1) - (A + 1) * cw); A2 = (A + 1) - (A - 1) * cw - s; break;
+      }
+    }
+    b0 = B0 / A0; b1 = B1 / A0; b2 = B2 / A0; a1 = A1 / A0; a2 = A2 / A0;
+  }
+  inline double process(double x) {
+    const double y = b0 * x + z1;
+    z1 = b1 * x - a1 * y + z2;
+    z2 = b2 * x - a2 * y;
+    return y;
+  }
+};
+
+// ---------------------------------------------------------------- ADAA tube stage
+struct TubeStage {
+  double xp = 0, bias = 0, tb = 0;
+  explicit TubeStage(double b = 0) { setBias(b); }
+  void setBias(double b) { bias = b; tb = std::tanh(b); }
+  inline double f(double x) const { return std::tanh(x + bias) - tb; }
+  inline double F(double x) const {
+    const double a = std::fabs(x + bias);
+    return a + std::log1p(std::exp(-2 * a)) - 0.6931471805599453 - tb * x;
+  }
+  inline double process(double x) {
+    const double d = x - xp;
+    const double y = std::fabs(d) < 1e-6 ? f(0.5 * (x + xp)) : (F(x) - F(xp)) / d;
+    xp = x;
+    return y;
+  }
+};
+
+// ---------------------------------------------------------------- delay line (float storage like Float32Array)
+struct DelayLine {
+  std::vector<float> buf; uint32_t mask = 0, w = 0;
+  explicit DelayLine(int maxSamples) {
+    uint32_t n = 1; while (n < (uint32_t)maxSamples + 4) n <<= 1;
+    buf.assign(n, 0.f); mask = n - 1;
+  }
+  inline void write(double x) { buf[w] = (float)x; w = (w + 1) & mask; }
+  inline double read(double d) const {
+    const double rp = (double)w - d; const double fi = std::floor(rp); const double fr = rp - fi;
+    const int64_t i = (int64_t)fi;
+    const double a = buf[(uint32_t)i & mask], b = buf[(uint32_t)(i + 1) & mask];
+    return a + (b - a) * fr;
+  }
+};
+
+// ---------------------------------------------------------------- Freeverb (mono)
+struct Comb {
+  std::vector<float> buf; size_t i = 0; double filt = 0, fb = 0.84, damp = 0.2;
+  explicit Comb(int n) : buf(n, 0.f) {}
+  inline double process(double x) {
+    const double out = buf[i];
+    filt = out * (1 - damp) + filt * damp;
+    buf[i] = (float)(x + filt * fb);
+    if (++i >= buf.size()) i = 0;
+    return out;
+  }
+};
+struct Allpass {
+  std::vector<float> buf; size_t i = 0;
+  explicit Allpass(int n) : buf(n, 0.f) {}
+  inline double process(double x) {
+    const double b = buf[i], out = b - x;
+    buf[i] = (float)(x + b * 0.5);
+    if (++i >= buf.size()) i = 0;
+    return out;
+  }
+};
+struct Reverb {
+  std::vector<Comb> combs; std::vector<Allpass> aps;
+  explicit Reverb(double fs) {
+    const double s = fs / 44100.0;
+    for (int n : {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617}) combs.emplace_back((int)std::lround(n * s));
+    for (int n : {556, 441, 341, 225}) aps.emplace_back((int)std::lround(n * s));
+  }
+  void set(double size, double damp) { for (auto& c : combs) { c.fb = 0.7 + 0.28 * size; c.damp = 0.4 * damp; } }
+  inline double process(double x) {
+    const double inp = x * 0.015;
+    double y = 0;
+    for (auto& c : combs) y += c.process(inp);
+    for (auto& a : aps) y = a.process(y);
+    return y * 3;
+  }
+};
+
+// ---------------------------------------------------------------- parameters (same keys/defaults as engine.js)
+#define GFX_PARAMS(X) \
+  X(inputGain, 0) X(gateOn, 1) X(gateThresh, -58) \
+  X(driveOn, 0) X(drive, 0.5) X(driveTone, 0.5) X(driveLevel, 0.5) \
+  X(ampOn, 1) X(ampModel, 1) X(ampGain, 0.5) X(bass, 0) X(mid, 0) X(treble, 0) X(presence, 0) X(ampVolume, 0.6) \
+  X(cabOn, 1) X(cabType, 1) \
+  X(chorusOn, 0) X(chorusRate, 0.8) X(chorusDepth, 0.5) X(chorusMix, 0.5) \
+  X(delayOn, 0) X(delayTime, 380) X(delaySync, 0) X(delayFeedback, 0.35) X(delayTone, 0.5) X(delayMix, 0.3) \
+  X(reverbOn, 1) X(reverbSize, 0.5) X(reverbDamp, 0.5) X(reverbMix, 0.18) \
+  X(master, 0) X(monitor, 1) \
+  X(bpm, 100) X(beatsPerBar, 4) X(metroOn, 0) X(metroVol, 0.5) X(loopSync, 1) X(loopLevel, 1)
+
+enum Param : int {
+#define X(name, def) P_##name,
+  GFX_PARAMS(X)
+#undef X
+  P_COUNT
+};
+inline const char* paramName(int i) {
+  static const char* names[] = {
+#define X(name, def) #name,
+    GFX_PARAMS(X)
+#undef X
+  };
+  return names[i];
+}
+inline double paramDefault(int i) {
+  static const double defs[] = {
+#define X(name, def) (double)(def),
+    GFX_PARAMS(X)
+#undef X
+  };
+  return defs[i];
+}
+inline int paramIndex(const std::string& key) {
+  for (int i = 0; i < P_COUNT; i++) if (key == paramName(i)) return i;
+  return -1;
+}
+
+struct AmpModel { double preMax, bias1, bias2, stage2, mix2; bool lead; };
+static const AmpModel AMP_MODELS[3] = {
+  {18, 0.05, 0.0, 0, 0, false},   // Clean  (Calm)
+  {32, 0.20, 0.1, 6, 1, false},   // Crunch (Excited)
+  {42, 0.25, 0.15, 16, 1, true},  // Lead   (Overload)
+};
+
+enum Cmd : int { CMD_LOOP_MAIN = 1, CMD_LOOP_STOP, CMD_LOOP_UNDO, CMD_LOOP_REDO, CMD_LOOP_CLEAR, CMD_REC_ON, CMD_REC_OFF, CMD_METRO_RESET };
+enum LoopState : int { L_EMPTY = 0, L_REC, L_PLAY, L_ODUB, L_STOP };
+
+// single-producer single-consumer ring buffer (lock-free)
+template <typename T, size_t N>
+struct SpscRing {
+  std::array<T, N> data{}; std::atomic<size_t> head{0}, tail{0};
+  bool push(const T& v) {
+    const size_t h = head.load(std::memory_order_relaxed), n = (h + 1) % N;
+    if (n == tail.load(std::memory_order_acquire)) return false;
+    data[h] = v; head.store(n, std::memory_order_release); return true;
+  }
+  bool pop(T& v) {
+    const size_t t = tail.load(std::memory_order_relaxed);
+    if (t == head.load(std::memory_order_acquire)) return false;
+    v = data[t]; tail.store((t + 1) % N, std::memory_order_release); return true;
+  }
+};
+
+struct Meters {
+  float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0;
+  int beat = 0, loopState = 0, pos = 0, len = 0, recLen = 0, layers = 0, redo = 0, bars = 0, target = 0, recording = 0;
+};
+
+// ---------------------------------------------------------------- engine
+class Engine {
+ public:
+  static constexpr int MAX_LAYERS = 6;
+  static constexpr double MAX_LOOP_SEC = 45.0;
+
+  explicit Engine(double fs)
+      : fs(fs), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
+    for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
+    smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
+    gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
+    dlCur = 0.38 * fs; dlGlide = coefFor(0.12, fs);
+    clickDecay = std::exp(-1.0 / (0.025 * fs));
+    maxLoop = (int)std::floor(MAX_LOOP_SEC * fs);
+    recBuf.assign(maxLoop, 0.f);
+    for (auto& l : pool) l.assign(maxLoop, 0.f);
+    for (auto& st : slotState) st.store(SLOT_FREE);
+    loopClear();
+    meterEvery = (int)std::floor(fs / 25);
+    lvlBassLp.set(Bq::LP, fs, 250, 0.7); lvlHighHp.set(Bq::HP, fs, 2500, 0.7);
+    updateParams();
+  }
+
+  // ---- UI-thread API (lock-free)
+  void setParam(int id, double v) {
+    if (id < 0 || id >= P_COUNT) return;
+    pending[id].store(v, std::memory_order_relaxed);
+    paramVersion.fetch_add(1, std::memory_order_release);
+  }
+  double getParam(int id) const { return pending[id].load(); }
+  void command(int c) { cmds.push(c); }
+  Meters meters() const { // seqlock read
+    for (;;) {
+      const uint32_t s1 = mSeq.load(std::memory_order_acquire);
+      if (s1 & 1) continue;
+      Meters m = mData;
+      std::atomic_thread_fence(std::memory_order_acquire);
+      if (mSeq.load(std::memory_order_relaxed) == s1) return m;
+    }
+  }
+  // Housekeeping, called from a non-audio thread every ~50 ms: zero freed loop layers so the
+  // audio thread never has to clear megabytes of memory when an overdub starts.
+  void housekeeping() {
+    for (int sl = 0; sl < MAX_LAYERS; sl++) {
+      int expected = SLOT_DIRTY;
+      if (slotState[sl].compare_exchange_strong(expected, SLOT_ZEROING)) {
+        std::memset(pool[sl].data(), 0, sizeof(float) * pool[sl].size());
+        slotState[sl].store(SLOT_FREE, std::memory_order_release);
+      }
+    }
+  }
+  // recorder output (consumed by a non-audio thread)
+  SpscRing<float, (1 << 19)> recRing;
+  std::atomic<int> recDropped{0};
+  // tuner: latest dry input (racy copy is fine for pitch detection)
+  static constexpr int TUNER_N = 4096;
+  float tunerBuf[TUNER_N] = {0}; std::atomic<int> tunerW{0};
+  void copyTuner(float* out) const {
+    const int w = tunerW.load(std::memory_order_acquire);
+    for (int i = 0; i < TUNER_N; i++) out[i] = tunerBuf[(w + i) % TUNER_N];
+  }
+  // loop export (called off the audio thread; reads buffers while they play)
+  std::vector<float> exportLoop(int* barsOut) const {
+    const int len = lLen; const int n = nLayers;
+    std::vector<float> out(len > 0 ? len : 0, 0.f);
+    for (int k = 0; k < n; k++) { const float* L = layerPtr(layerIdx[k]); for (int i = 0; i < len; i++) out[i] += L[i]; }
+    if (barsOut) *barsOut = loopBars;
+    return out;
+  }
+  double sampleRate() const { return fs; }
+
+  // ---- audio thread
+  void process(const float* input, float* out, int n) {
+    // apply pending parameter changes
+    const uint32_t v = paramVersion.load(std::memory_order_acquire);
+    if (v != seenVersion) { seenVersion = v; for (int i = 0; i < P_COUNT; i++) p[i] = pending[i].load(std::memory_order_relaxed); updateParams(); }
+    int c; while (cmds.pop(c)) handleCommand(c);
+
+    const double sm = smooth, wc = wCoef;
+    const double tgt[8] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
+                            p[P_chorusOn] ? 1.0 : 0.0, p[P_delayOn] ? 1.0 : 0.0, p[P_reverbOn] ? 1.0 : 0.0, p[P_monitor] ? 1.0 : 0.0 };
+    double& Wgate = W[0]; double& Wdrive = W[1]; double& Wamp = W[2]; double& Wcab = W[3];
+    double& Wchorus = W[4]; double& Wdelay = W[5]; double& Wreverb = W[6]; double& Wmon = W[7];
+    const int bpb = (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12);
+
+    for (int i = 0; i < n; i++) {
+      for (int k = 0; k < 8; k++) W[k] += (tgt[k] - W[k]) * wc;
+      sIn += (tIn - sIn) * sm;
+      sPre += (tPre - sPre) * sm;
+      sAmpVol += (tAmpVol - sAmpVol) * sm;
+      sMaster += (tMaster - sMaster) * sm;
+      sLoopLvl += (p[P_loopLevel] - sLoopLvl) * sm;
+
+      double x = input ? input[i] : 0.0;
+      tunerBuf[tunerWLocal] = (float)x; tunerWLocal = (tunerWLocal + 1) % TUNER_N;
+      const double ax = std::fabs(x); if (ax > inPeak) inPeak = ax;
+      x *= sIn;
+
+      // gate
+      const double a = std::fabs(x);
+      gEnv = a > gEnv ? a : gEnv + (a - gEnv) * gEnvRel;
+      if (!gOpen && gEnv > gThr) gOpen = true;
+      else if (gOpen && gEnv < gThr * 0.5) gOpen = false;
+      gGain += ((gOpen ? 1.0 : 0.0) - gGain) * (gOpen ? gAtk : gRel);
+      x *= 1 - Wgate + Wgate * gGain;
+
+      // drive
+      if (Wdrive > 1e-4) {
+        double y = drMid.process(drHp.process(x));
+        y = drStage.process(y * drGain);
+        y = drLp.process(y) * drLevel;
+        x += (y - x) * Wdrive;
+      }
+      // amp
+      if (Wamp > 1e-4) {
+        double y = ampHp.process(x) * sPre * 3;
+        y = ampStage1.process(y);
+        y = ampInterHp.process(ampInter.process(y));
+        if (mix2 > 0) y = ampStage2.process(y * tStage2);
+        y = toneP.process(toneT.process(toneM.process(toneB.process(y))));
+        y *= sAmpVol;
+        x += (y - x) * Wamp;
+      }
+      // cab
+      if (Wcab > 1e-4) {
+        double y = x; for (auto& f : cab) y = f.process(y);
+        y *= 1.2;
+        x += (y - x) * Wcab;
+      }
+      // chorus
+      chLine.write(x);
+      if (Wchorus > 1e-4) {
+        chPhase += chInc; if (chPhase > TWO_PI) chPhase -= TWO_PI;
+        const double dMs = 7 + 6 * p[P_chorusDepth] * 0.5 * (1 + std::sin(chPhase));
+        const double wet = chLine.read(dMs * fs / 1000);
+        const double mix = p[P_chorusMix] * Wchorus;
+        x = x * (1 - 0.5 * mix) + wet * 0.5 * mix * 1.4;
+      }
+      // delay
+      dlCur += (dlTarget - dlCur) * dlGlide;
+      const double echo = dlLine.read(dlCur);
+      const double fb = dlHp.process(dlLp.process(echo));
+      dlLine.write(x + fb * p[P_delayFeedback] * Wdelay);
+      x += echo * p[P_delayMix] * Wdelay;
+      // reverb
+      if (Wreverb > 1e-4) {
+        const double wet = rev.process(revHp.process(x));
+        x += wet * p[P_reverbMix] * Wreverb;
+      }
+      x *= sMaster;
+      const double live = x * Wmon;
+
+      // looper
+      double loopOut = 0;
+      const int st = lState;
+      if (st == L_REC) {
+        recBuf[recLen++] = (float)x;
+        if (targetLen && recLen >= targetLen) finishFirstTake(false);
+        else if (recLen >= maxLoop) finishFirstTake(false);
+      } else if (st == L_PLAY || st == L_ODUB) {
+        const int pos = lPos;
+        for (int k = 0; k < nLayers; k++) loopOut += layerPtr(layerIdx[k])[pos];
+        if (st == L_ODUB) curLayer[pos] = (float)(curLayer[pos] + x);
+        lPos = pos + 1 >= lLen ? 0 : pos + 1;
+      }
+      double y = live + loopOut * sLoopLvl;
+
+      // recorder tap (no click)
+      if (recOn) { if (!recRing.push((float)y)) recDropped.fetch_add(1, std::memory_order_relaxed); }
+
+      // hologram levels (post effects, pre click)
+      lvlRms += (y * y - lvlRms) * lvlCoef;
+      const double bl = lvlBassLp.process(y), hh = lvlHighHp.process(y);
+      lvlBass += (bl * bl - lvlBass) * lvlCoef; lvlHigh += (hh * hh - lvlHigh) * lvlCoef;
+
+      // metronome
+      if (p[P_metroOn] != 0) {
+        double beatPos;
+        if (syncing() && loopBars > 0 && (st == L_PLAY || st == L_ODUB)) {
+          const double loopBeats = (double)loopBars * bpb;
+          beatPos = lPos / ((double)lLen / loopBeats);
+        } else { beatPos = mSample / beatLen; mSample++; }
+        const int64_t b = (int64_t)std::floor(beatPos);
+        if (b != mLastBeat) {
+          mLastBeat = b; beat = (int)(b % bpb);
+          clickEnv = 1; clickPhase = 0;
+          clickInc = TWO_PI * (beat == 0 ? 1600 : 1000) / fs;
+        }
+      } else { mSample = 0; mLastBeat = -1; }
+      if (clickEnv > 1e-4) {
+        y += std::sin(clickPhase) * clickEnv * p[P_metroVol] * 0.5;
+        clickPhase += clickInc; clickEnv *= clickDecay;
+      }
+      // safety limiter
+      const double ay = std::fabs(y);
+      if (ay > 0.8) y = (y > 0 ? 1 : -1) * (0.8 + 0.2 * std::tanh((ay - 0.8) / 0.2));
+      if (!(y == y)) y = 0;
+      if (ay > outPeak) outPeak = std::min(ay, 1.0);
+      out[i] = (float)y;
+    }
+    tunerW.store(tunerWLocal, std::memory_order_release);
+
+    meterCount += n;
+    if (meterCount >= meterEvery) {
+      meterCount = 0;
+      Meters m;
+      m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat;
+      m.loopState = lState; m.pos = lPos; m.len = lLen; m.recLen = recLen; m.layers = nLayers; m.redo = nRedo;
+      m.bars = loopBars; m.target = targetLen; m.recording = recOn ? 1 : 0;
+      m.level = (float)std::sqrt(lvlRms); m.bass = (float)std::sqrt(lvlBass); m.high = (float)std::sqrt(lvlHigh);
+      mSeq.fetch_add(1, std::memory_order_acq_rel); mData = m; mSeq.fetch_add(1, std::memory_order_release);
+      inPeak = 0; outPeak = 0;
+    }
+  }
+
+  // test access
+  int loopState() const { return lState; }
+  int loopLen() const { return lLen; }
+  int loopPos() const { return lPos; }
+  int layerCount() const { return nLayers; }
+  int redoCount() const { return nRedo; }
+  int bars() const { return loopBars; }
+  int targetLength() const { return targetLen; }
+  int recordedLength() const { return recLen; }
+
+ private:
+  double fs;
+  double p[P_COUNT];
+  std::array<std::atomic<double>, P_COUNT> pending;
+  std::atomic<uint32_t> paramVersion{0}; uint32_t seenVersion = 0xffffffff;
+  SpscRing<int, 256> cmds;
+  std::atomic<uint32_t> mSeq{0}; Meters mData{};
+  enum { SLOT_FREE = 0, SLOT_USED = 1, SLOT_DIRTY = 2, SLOT_ZEROING = 3 };
+  std::array<std::atomic<int>, MAX_LAYERS> slotState{};
+
+  double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
+  double W[8] = {1, 0, 1, 1, 0, 0, 1, 1}; double wCoef = 0;
+  double tIn = 1, gThr = 0, drGain = 1, drLevel = 1, tPre = 1, tStage2 = 1, mix2 = 0, tAmpVol = 1, tMaster = 1;
+  double gEnv = 0, gGain = 1; bool gOpen = false; double gRel = 0, gEnvRel = 0, gAtk = 0;
+  Biquad drHp, drMid, drLp; TubeStage drStage{0.05};
+  Biquad ampHp, ampInter, ampInterHp, toneB, toneM, toneT, toneP; TubeStage ampStage1{0.2}, ampStage2{0.1};
+  Biquad cab[7];
+  DelayLine chLine; double chPhase = 0, chInc = 0;
+  DelayLine dlLine; Biquad dlLp, dlHp; double dlCur = 0, dlTarget = 0, dlGlide = 0;
+  Reverb rev; Biquad revHp;
+  double beatLen = 1;
+  int64_t mSample = 0, mLastBeat = -1; double clickEnv = 0, clickPhase = 0, clickInc = 0, clickDecay = 0; int beat = 0;
+  // looper
+  int maxLoop = 0; std::vector<float> recBuf; std::array<std::vector<float>, MAX_LAYERS> pool;
+  int lState = L_EMPTY, lLen = 0, lPos = 0, recLen = 0, targetLen = 0, loopBars = 0;
+  int layerIdx[MAX_LAYERS + 1] = {0}; int nLayers = 0;  // index -1 means recBuf (base layer)
+  int redoIdx[MAX_LAYERS + 1] = {0}; int nRedo = 0;
+  float* curLayer = nullptr;
+  bool recOn = false;
+  // meters
+  double inPeak = 0, outPeak = 0; int meterCount = 0, meterEvery = 1;
+  double lvlRms = 0, lvlBass = 0, lvlHigh = 0, lvlCoef = 0.0005; Biquad lvlBassLp, lvlHighHp;
+  int tunerWLocal = 0;
+
+  const float* layerPtr(int idx) const { return idx < 0 ? recBuf.data() : pool[idx].data(); }
+  bool syncing() const { return p[P_loopSync] != 0 && p[P_metroOn] != 0; }
+  double barLen() const { return beatLen * clampd((double)((int)p[P_beatsPerBar]), 1, 12); }
+
+  void updateParams() {
+    const AmpModel& m = AMP_MODELS[(int)clampd((double)((int)p[P_ampModel]), 0, 2)];
+    tIn = dbToLin(p[P_inputGain]);
+    gThr = dbToLin(p[P_gateThresh]);
+    drHp.set(Bq::HP, fs, 180, 0.7);
+    drMid.set(Bq::PEAK, fs, 720, 0.8, 6);
+    drLp.set(Bq::LP, fs, 800 * std::pow(10.0, p[P_driveTone]), 0.7);
+    drGain = dbToLin(6 + 34 * p[P_drive]);
+    drLevel = dbToLin(-24 + 30 * p[P_driveLevel]);
+    ampStage1.setBias(m.bias1); ampStage2.setBias(m.bias2);
+    ampHp.set(Bq::HP, fs, m.lead ? 120 : 80, 0.7);
+    ampInter.set(Bq::LP, fs, 6500, 0.7);
+    ampInterHp.set(Bq::HP, fs, 60, 0.7);
+    tPre = dbToLin(m.preMax * p[P_ampGain]);
+    tStage2 = dbToLin(m.stage2);
+    mix2 = m.mix2;
+    toneB.set(Bq::LSHELF, fs, 110, 0.7071, p[P_bass]);
+    toneM.set(Bq::PEAK, fs, 750, 0.7, p[P_mid]);
+    toneT.set(Bq::HSHELF, fs, 2800, 0.7071, p[P_treble]);
+    toneP.set(Bq::HSHELF, fs, 5500, 0.7071, p[P_presence]);
+    tAmpVol = dbToLin(-38 + 32 * p[P_ampVolume]);
+    if ((int)p[P_cabType] == 0) {
+      cab[0].set(Bq::HP, fs, 75, 0.7); cab[1].set(Bq::HP, fs, 75, 0.9);
+      cab[2].set(Bq::PEAK, fs, 130, 1.4, 3); cab[3].set(Bq::PEAK, fs, 500, 1.0, -2);
+      cab[4].set(Bq::PEAK, fs, 2200, 1.2, 3); cab[5].set(Bq::LP, fs, 5800, 0.8); cab[6].set(Bq::LP, fs, 6500, 0.6);
+    } else {
+      cab[0].set(Bq::HP, fs, 70, 0.7); cab[1].set(Bq::HP, fs, 85, 1.1);
+      cab[2].set(Bq::PEAK, fs, 110, 1.6, 5); cab[3].set(Bq::PEAK, fs, 400, 1.0, -3);
+      cab[4].set(Bq::PEAK, fs, 2600, 1.4, 4); cab[5].set(Bq::LP, fs, 4600, 0.9); cab[6].set(Bq::LP, fs, 5200, 0.6);
+    }
+    chInc = TWO_PI * (0.1 + 4.9 * p[P_chorusRate] * p[P_chorusRate]) / fs;
+    const double beatSec = 60.0 / clampd(p[P_bpm], 30, 300);
+    const double dSec = p[P_delaySync] > 0 ? beatSec * p[P_delaySync] : p[P_delayTime] / 1000.0;
+    dlTarget = clampd(dSec, 0.01, 2.0) * fs;
+    dlLp.set(Bq::LP, fs, 1200 * std::pow(10.0, p[P_delayTone]), 0.6);
+    dlHp.set(Bq::HP, fs, 120, 0.6);
+    rev.set(p[P_reverbSize], p[P_reverbDamp]);
+    revHp.set(Bq::HP, fs, 200, 0.6);
+    tMaster = dbToLin(p[P_master]);
+    beatLen = fs * beatSec;
+  }
+
+  void handleCommand(int c) {
+    switch (c) {
+      case CMD_LOOP_MAIN: case CMD_LOOP_STOP: case CMD_LOOP_UNDO: case CMD_LOOP_REDO: case CMD_LOOP_CLEAR: loopCommand(c); break;
+      case CMD_REC_ON: recOn = true; break;
+      case CMD_REC_OFF: recOn = false; break;
+      case CMD_METRO_RESET: mSample = 0; mLastBeat = -1; break;
+    }
+  }
+
+  void releaseSlot(int idx) { if (idx >= 0) slotState[idx].store(SLOT_DIRTY, std::memory_order_release); }
+  void loopClear() {
+    for (int k = 0; k < nLayers; k++) releaseSlot(layerIdx[k]);
+    for (int k = 0; k < nRedo; k++) releaseSlot(redoIdx[k]);
+    lState = L_EMPTY; nLayers = 0; nRedo = 0; curLayer = nullptr;
+    lLen = 0; lPos = 0; recLen = 0; targetLen = 0; loopBars = 0;
+  }
+  int claimCleanSlot() {
+    for (int sl = 0; sl < MAX_LAYERS; sl++) {
+      int expected = SLOT_FREE;
+      if (slotState[sl].compare_exchange_strong(expected, SLOT_USED)) return sl;
+    }
+    return -2;
+  }
+  void loopCommand(int cmd) {
+    const int s = lState;
+    if (cmd == CMD_LOOP_MAIN) {
+      if (s == L_EMPTY) {
+        recLen = 0; targetLen = 0; lState = L_REC;
+        if (syncing()) { mSample = 0; mLastBeat = -1; }
+      } else if (s == L_REC) finishFirstTake(false);
+      else if (s == L_PLAY) startOverdub();
+      else if (s == L_ODUB) endOverdub();
+      else if (s == L_STOP) { lPos = 0; lState = L_PLAY; }
+    } else if (cmd == CMD_LOOP_STOP) {
+      if (s == L_REC) finishFirstTake(true);
+      else if (s == L_PLAY || s == L_ODUB) { if (s == L_ODUB) endOverdub(); lState = L_STOP; }
+      else if (s == L_STOP) { lPos = 0; lState = L_PLAY; }
+    } else if (cmd == CMD_LOOP_UNDO) {
+      if (s == L_ODUB) endOverdub();
+      if (nLayers > 1) redoIdx[nRedo++] = layerIdx[--nLayers];
+      else if (nLayers == 1 && lState != L_REC) loopClear();
+    } else if (cmd == CMD_LOOP_REDO) {
+      if (nRedo && lState != L_REC && lState != L_EMPTY) layerIdx[nLayers++] = redoIdx[--nRedo];
+    } else if (cmd == CMD_LOOP_CLEAR) {
+      loopClear();
+    }
+  }
+  void finishFirstTake(bool immediate) {
+    const int rec = recLen;
+    if (rec < fs * 0.25) { loopClear(); return; }
+    int len = rec;
+    if (syncing()) {
+      const double bar = barLen();
+      const int barsN = std::max(1, (int)std::lround(rec / bar));
+      len = (int)std::lround(barsN * bar);
+      loopBars = barsN;
+      if (len > rec && !immediate) { targetLen = len; return; }
+      len = std::min(len, rec);
+    } else loopBars = 0;
+    lLen = len;
+    float* base = recBuf.data();
+    const int f = std::min((int)std::floor(fs * 0.004), len >> 2);
+    for (int i = 0; i < f; i++) { const double g = (double)i / f; base[i] = (float)(base[i] * g); base[len - 1 - i] = (float)(base[len - 1 - i] * g); }
+    nLayers = 1; layerIdx[0] = -1; nRedo = 0;
+    lPos = (rec - len) % len;
+    targetLen = 0;
+    lState = immediate ? L_STOP : L_PLAY;
+    if (immediate) lPos = 0;
+  }
+  void startOverdub() {
+    for (int k = 0; k < nRedo; k++) releaseSlot(redoIdx[k]);
+    nRedo = 0; // a new overdub discards redo history
+    if (nLayers >= MAX_LAYERS) return;  // out of layers: keep playing
+    const int slot = claimCleanSlot();  // pre-zeroed by housekeeping()
+    if (slot < 0) return;
+    curLayer = pool[slot].data();
+    layerIdx[nLayers++] = slot;
+    lState = L_ODUB;
+  }
+  void endOverdub() { curLayer = nullptr; lState = L_PLAY; }
+};
+
+}  // namespace gfx

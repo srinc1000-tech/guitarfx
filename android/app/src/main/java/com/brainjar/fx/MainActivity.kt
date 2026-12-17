@@ -1,0 +1,157 @@
+package com.brainjar.fx
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * The interface is the same web UI as the browser version (bundled in assets/www), shown in a
+ * WebView. Audio does NOT go through the WebView: the page talks to the native Oboe engine through
+ * the `NativeAudio` JavaScript bridge below.
+ */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private var wantAudio = false
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
+
+        val loader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+        web = WebView(this)
+        web.setBackgroundColor(0xFF07090C.toInt())
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                loader.shouldInterceptRequest(request.url)
+        }
+        web.addJavascriptInterface(Bridge(), "NativeAudio")
+        setContentView(web)
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    // stop audio when the app leaves the screen, resume when it comes back
+    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop() }
+    override fun onStart() { super.onStart(); if (wantAudio) NativeEngine.start() }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        web.post { web.evaluateJavascript("window.onNativePermission && window.onNativePermission($ok)", null) }
+    }
+
+    /** Copies a WAV from the cache into Music/Brain Jar FX so it shows up in Files and music apps. */
+    private fun saveToMusic(tmp: File, name: String): Boolean = try {
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, name)
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Brain Jar FX")
+        }
+        val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            true
+        } else false
+    } catch (e: Exception) { false } finally { tmp.delete() }
+
+    private fun stamp() = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.US).format(Date())
+
+    inner class Bridge {
+        @JavascriptInterface fun isNative() = true
+
+        /** "ok", "permission" (asked; page gets onNativePermission), or "error" */
+        @JavascriptInterface fun start(): String {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
+                return "permission"
+            }
+            val ok = NativeEngine.start()
+            wantAudio = ok
+            return if (ok) "ok" else "error"
+        }
+        @JavascriptInterface fun stop() { wantAudio = false; NativeEngine.stop() }
+        @JavascriptInterface fun setParam(key: String, value: Double) = NativeEngine.setParam(key, value)
+        @JavascriptInterface fun command(name: String) {
+            val c = when (name) {
+                "main" -> NativeEngine.LOOP_MAIN; "stop" -> NativeEngine.LOOP_STOP; "undo" -> NativeEngine.LOOP_UNDO
+                "redo" -> NativeEngine.LOOP_REDO; "clear" -> NativeEngine.LOOP_CLEAR; "metroReset" -> NativeEngine.METRO_RESET
+                else -> 0
+            }
+            if (c != 0) NativeEngine.command(c)
+        }
+        /** meters as JSON for the page's ~25 fps poll */
+        @JavascriptInterface fun poll(): String {
+            NativeEngine.restartIfNeeded()
+            val m = NativeEngine.meters()
+            val states = arrayOf("empty", "rec", "play", "odub", "stop")
+            return JSONObject().apply {
+                put("inPeak", m[0].toDouble()); put("outPeak", m[1].toDouble()); put("gate", m[2].toDouble())
+                put("level", m[3].toDouble()); put("bass", m[4].toDouble()); put("high", m[5].toDouble())
+                put("beat", m[6].toInt())
+                put("loop", JSONObject().apply {
+                    put("state", states.getOrElse(m[7].toInt()) { "empty" }); put("pos", m[8].toInt()); put("len", m[9].toInt())
+                    put("recLen", m[10].toInt()); put("layers", m[11].toInt()); put("redo", m[12].toInt())
+                    put("bars", m[13].toInt()); put("target", m[14].toInt())
+                })
+                put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0)
+            }.toString()
+        }
+        @JavascriptInterface fun pitch(): Float = NativeEngine.pitch()
+        @JavascriptInterface fun startRecording() = NativeEngine.startRecording()
+        /** returns JSON {ok, name, seconds} */
+        @JavascriptInterface fun stopRecording(): String {
+            val name = "take-${stamp()}.wav"
+            val tmp = File(cacheDir, name)
+            val secs = NativeEngine.stopRecording(tmp.absolutePath)
+            val ok = secs > 0 && saveToMusic(tmp, name)
+            return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
+        }
+        @JavascriptInterface fun exportLoop(bpm: Int): String {
+            val tmp = File(cacheDir, "loop.wav")
+            val bars = NativeEngine.exportLoop(tmp.absolutePath)
+            if (bars < 0) return JSONObject().put("ok", false).put("empty", true).toString()
+            val name = "loop-${bpm}bpm${if (bars > 0) "-${bars}bars" else ""}-${stamp()}.wav"
+            val ok = saveToMusic(tmp, name)
+            return JSONObject().put("ok", ok).put("name", name).toString()
+        }
+    }
+}

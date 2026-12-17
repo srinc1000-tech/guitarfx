@@ -1,0 +1,53 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '*.js', '*.html', '*.css', 'fonts/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Bundle the web UI into the app
+        run: |
+          mkdir -p android/app/src/main/assets/www/fonts
+          cp index.html app.js holo.js engine.js style.css icon-192.png android/app/src/main/assets/www/
+          cp fonts/* android/app/src/main/assets/www/fonts/
+
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace -PbuildNumber=${{ github.run_number }}
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk BrainJarFX.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrainJarFX-apk
+          path: BrainJarFX.apk
+
+      - name: Publish as a release (latest download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Brain Jar FX build ${{ github.run_number }}
+          body: |
+            Install on the phone: open https://github.com/${{ github.repository }}/releases/latest/download/BrainJarFX.apk
+          files: BrainJarFX.apk
+          make_latest: true

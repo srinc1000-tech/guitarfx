@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(brainjar CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(oboe REQUIRED CONFIG)
+add_library(brainjar SHARED audio.cpp)
+target_compile_options(brainjar PRIVATE -O2 -Wall)
+target_link_libraries(brainjar oboe::oboe log)

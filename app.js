@@ -308,6 +308,7 @@ async function goFullscreen() { // hides Chrome's bars and Android's status/navi
   lockLandscape(); // orientation lock is most reliable once fullscreen
 }
 async function startAudio() {
+  if (NATIVE) return startNative();
   goFullscreen();
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome.', 6000); return; }
@@ -342,6 +343,7 @@ function showLatency() {
   $('latency').textContent = ms ? ms + ' ms' : 'n/a';
 }
 async function listDevices() {
+  if (NATIVE) { $('selDevice').innerHTML = '<option>Phone input (uses the headset mic when plugged in)</option>'; return; }
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
   const sel = $('selDevice'); sel.innerHTML = '';
   const current = stream?.getAudioTracks()[0]?.getSettings().deviceId;
@@ -360,6 +362,65 @@ async function requestWakeLock() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx?.state === 'running') requestWakeLock(); });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) listDevices(); });
+
+// ------------------------------------------------------------------ native app backend (Android, Oboe engine)
+// Inside the Brain Jar FX app, window.NativeAudio is the bridge to the low-latency C++ engine.
+// A tiny stand-in for the AudioContext/AudioWorkletNode lets the rest of this file stay the same.
+const NATIVE = !!(window.NativeAudio && NativeAudio.isNative && NativeAudio.isNative());
+let nativeLevels = { level: 0, bass: 0, high: 0 }, nativePoll = 0;
+function startNative() {
+  const r = NativeAudio.start();
+  if (r === 'permission') { toast('Allow the microphone so the guitar input can be heard', 4000); return; }
+  if (r !== 'ok') { toast('Could not start audio. Plug in headphones and try again.', 5000); return; }
+  if (!ctx) {
+    ctx = {
+      sampleRate: 48000, state: 'running',
+      suspend: async () => { NativeAudio.stop(); ctx.state = 'suspended'; },
+      resume: async () => { ctx.state = NativeAudio.start() === 'ok' ? 'running' : 'suspended'; },
+      close() {},
+    };
+    node = { port: { postMessage: nativeSend } };
+    for (const [k, v] of Object.entries(params)) NativeAudio.setParam(k, Number(v));
+    Holo.attachExternal(() => nativeLevels);
+    nativePoll = setInterval(pollNative, 40);
+  } else ctx.state = 'running';
+  $('btnPower').classList.add('on');
+  $('intro').hidden = true;
+  listDevices(); requestWakeLock();
+}
+window.onNativePermission = (ok) => { if (ok) startAudio(); else toast('The microphone permission is needed for the guitar input.', 5000); };
+function pollNative() {
+  if (!ctx || ctx.state !== 'running') return;
+  let m; try { m = JSON.parse(NativeAudio.poll()); } catch { return; }
+  if (m.sampleRate) ctx.sampleRate = m.sampleRate;
+  nativeLevels = m;
+  $('latency').textContent = m.latencyMs ? `${Math.round(m.latencyMs)} ms (input + output)` : 'n/a';
+  onEngineMessage({ data: { type: 'meter', ...m } });
+}
+function nativeSend(msg) {
+  switch (msg.type) {
+    case 'params': for (const [k, v] of Object.entries(msg.params)) NativeAudio.setParam(k, Number(v)); break;
+    case 'loop': NativeAudio.command(msg.cmd); break;
+    case 'metroReset': NativeAudio.command('metroReset'); break;
+    case 'record':
+      if (msg.on) NativeAudio.startRecording();
+      else { let r = {}; try { r = JSON.parse(NativeAudio.stopRecording()); } catch {} addNativeTake(r); }
+      break;
+    case 'exportLoop': {
+      let r = {}; try { r = JSON.parse(NativeAudio.exportLoop(params.bpm)); } catch {}
+      toast(r.empty ? 'Nothing in the looper yet' : r.ok ? `Loop saved to Music › Brain Jar FX › ${r.name}` : 'Could not save the loop', 4000);
+      break;
+    }
+  }
+}
+function addNativeTake(r) {
+  if (!r.ok) { toast('Could not save the take', 3000); return; }
+  const li = document.createElement('li');
+  li.innerHTML = `<div class="trow"><span></span><span class="dim">${Number(r.seconds).toFixed(1)} s</span></div><div class="dim small">Saved in Music › Brain Jar FX</div>`;
+  li.querySelector('span').textContent = r.name;
+  $('takes').prepend(li); $('noTakes').hidden = true;
+  toast('Take saved to Music › Brain Jar FX', 3000);
+}
 
 // ------------------------------------------------------------------ engine → UI
 let recChunks = [], recStart = 0, recTimer = null;
@@ -490,11 +551,15 @@ function yin(x, fs) {
 function tunerLoop(t) {
   if (!tunerOn) return;
   requestAnimationFrame(tunerLoop);
-  if (!analyser || t - tunerLast < 70) return;
+  if ((!analyser && !NATIVE) || t - tunerLast < 70) return;
   tunerLast = t;
-  if (!tunerBuf) tunerBuf = new Float32Array(analyser.fftSize);
-  analyser.getFloatTimeDomainData(tunerBuf);
-  const hz = yin(tunerBuf, ctx.sampleRate);
+  let hz;
+  if (NATIVE) hz = NativeAudio.pitch();
+  else {
+    if (!tunerBuf) tunerBuf = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(tunerBuf);
+    hz = yin(tunerBuf, ctx.sampleRate);
+  }
   if (!hz) { $('tNote').classList.remove('intune'); $('tCents').textContent = 'Play a single string'; $('tHz').textContent = ''; return; }
   smoothHz = smoothHz && Math.abs(hz - smoothHz) / smoothHz < 0.03 ? smoothHz * 0.6 + hz * 0.4 : hz;
   const n = 12 * Math.log2(smoothHz / 440) + 69, near = Math.round(n), cents = Math.round((n - near) * 100);
@@ -574,7 +639,7 @@ function init() {
   $('lClear').addEventListener('click', () => loopCmd('clear'));
   $('lExport').addEventListener('click', () => (ctx ? send({ type: 'exportLoop' }) : toast('Power up first (top-right button)')));
   updateLooper(loopInfo);
-  if (!STANDALONE && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
+  if (!STANDALONE && !window.NativeAudio && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
