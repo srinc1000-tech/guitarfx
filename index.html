@@ -3,101 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#121316">
-<title>GuitarFX</title>
+<meta name="theme-color" content="#07090c">
+<title>Brain Jar FX</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="capgrad" cx="40%" cy="32%" r="75%"><stop offset="0" stop-color="#5d6a72"/><stop offset="0.55" stop-color="#262d33"/><stop offset="1" stop-color="#0b0e10"/></radialGradient>
+  <linearGradient id="fluidgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34f0c8" stop-opacity="0.35"/><stop offset="1" stop-color="#0a8f7a" stop-opacity="0.75"/></linearGradient>
+  <radialGradient id="braingrad" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#ffc2dc"/><stop offset="0.6" stop-color="#ff6fae"/><stop offset="1" stop-color="#c23c7c"/></radialGradient>
+  <linearGradient id="glassgrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0.28"/><stop offset="0.18" stop-color="#fff" stop-opacity="0.05"/><stop offset="0.85" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.18"/></linearGradient>
+</defs></svg>
 <header class="top">
-  <div class="brand">Guitar<b>FX</b></div>
+  <div class="brand"><svg viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><span>Brain Jar <b>FX</b></span></div>
   <div class="meters">
-    <div class="meter" title="Input level"><span>IN</span><i id="mIn"></i><em id="clipIn"></em></div>
-    <div class="meter" title="Output level"><span>OUT</span><i id="mOut"></i></div>
+    <div class="meter" title="Input level"><span>IN</span><div class="mtrack"><i id="mIn"></i></div><em id="clipIn"></em></div>
+    <div class="meter" title="Output level"><span>OUT</span><div class="mtrack"><i id="mOut"></i></div></div>
   </div>
-  <button id="btnTuner" class="icon" aria-label="Tuner">♪</button>
-  <button id="btnRec" class="icon rec" aria-label="Record take">●</button>
-  <button id="btnPower" class="power" aria-label="Start audio">Start</button>
+  <select id="selPreset" aria-label="Preset"></select>
+  <button id="btnSavePreset" class="tb">Save</button>
+  <button id="btnTuner" class="tb icon" aria-label="Tuner">
+    <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z" fill="currentColor"/></svg>
+  </button>
+  <button id="btnRec" class="tb icon rec" aria-label="Record take"><i></i></button>
+  <button id="btnMenu" class="tb icon" aria-label="Menu">
+    <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+  </button>
+  <button id="btnPower" class="power" aria-label="Audio power"><i></i></button>
 </header>
 
-<main>
-  <section id="intro" class="card intro">
-    <h2>Before you start</h2>
-    <p><b>Plug in headphones.</b> Using the phone speaker with the guitar input creates a feedback loop.</p>
-    <p>Guitar goes into the mic side of the 3.5&nbsp;mm jack (a TRRS adapter or your buffer box). Tap <b>Start</b> and allow the microphone.</p>
-    <p class="dim">Latency in a browser on Android is usually 40–100&nbsp;ms. The native version will cut that down.</p>
-  </section>
+<main class="stage">
+  <div class="board" id="board"></div>
 
-  <section class="card status" id="statusCard" hidden>
-    <div class="row">
-      <label>Input
-        <select id="selDevice"></select>
-      </label>
-      <div class="lat"><span id="latency">–</span><small>output latency</small></div>
-    </div>
-  </section>
+  <aside class="side">
+    <section class="looper empty" id="looper">
+      <div class="lhead"><span id="lLabel">Thought Loop</span><span id="lInfo"></span></div>
+      <div class="ringwrap">
+        <svg class="ring" viewBox="0 0 120 120">
+          <circle class="rtrack" cx="60" cy="60" r="54"/>
+          <circle class="rprog" id="lProg" cx="60" cy="60" r="54" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+        </svg>
+        <button id="lMain" class="lmain" aria-label="Record / overdub / play">REC</button>
+      </div>
+      <div class="lbtns">
+        <button id="lUndo" aria-label="Undo layer">↶</button>
+        <button id="lRedo" aria-label="Redo layer">↷</button>
+        <button id="lStop" aria-label="Stop or play"><i class="sq"></i></button>
+        <button id="lClear" aria-label="Clear loop">✕</button>
+      </div>
+      <label class="mini">LOOP <input type="range" id="loopLevel" min="0" max="1.5" step="0.01"></label>
+    </section>
 
-  <section class="card presets">
+    <section class="metro" id="metroCard">
+      <div class="mtitle">Pulse<small>metronome</small></div>
+      <div class="mrow">
+        <button id="bpmDown" class="sm">−</button>
+        <div class="bpmval"><span id="bpmVal">100</span><small>BPM</small></div>
+        <button id="bpmUp" class="sm">+</button>
+        <button id="btnTap" class="sm tap">TAP</button>
+      </div>
+      <div class="mrow">
+        <div class="beats" id="beatDots"></div>
+        <label class="sw" title="Metronome"><input type="checkbox" id="metroOn"><span></span></label>
+      </div>
+      <p class="note" id="bpmLockNote" hidden>Tempo locked to loop</p>
+    </section>
+  </aside>
+</main>
+
+<!-- settings drawer -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="dhead"><h2>Lab settings</h2><button id="drawerClose" class="tb icon" aria-label="Close">✕</button></div>
+  <section>
+    <h3>Audio input</h3>
+    <select id="selDevice"></select>
+    <p class="dim">Output latency: <b id="latency">–</b></p>
+  </section>
+  <section>
+    <h3>Presets</h3>
     <div class="row">
-      <select id="selPreset" aria-label="Preset"></select>
-      <button id="btnSavePreset">Save</button>
-      <button id="btnMore" aria-label="More preset actions">⋯</button>
-    </div>
-    <div class="row more" id="presetMore" hidden>
       <button id="btnDelPreset">Delete</button>
       <button id="btnExportPreset">Export</button>
       <label class="btn">Import<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
     </div>
   </section>
-
-  <div id="board"></div>
-
-  <section class="card" id="metroCard">
-    <div class="cardhead"><h3>Metronome</h3><label class="sw"><input type="checkbox" id="metroOn"><span></span></label></div>
-    <div class="bpm">
-      <button id="bpmDown">−</button>
-      <div class="bpmval"><span id="bpmVal">100</span><small>BPM</small></div>
-      <button id="bpmUp">+</button>
-      <button id="btnTap" class="tap">Tap</button>
-    </div>
-    <div class="beats" id="beatDots"></div>
+  <section>
+    <h3>Metronome</h3>
     <div class="ctl"><label>Beats per bar <output id="bpbOut">4</output></label><input type="range" id="bpb" min="1" max="12" step="1"></div>
     <div class="ctl"><label>Click volume <output id="mvOut">5.0</output></label><input type="range" id="metroVol" min="0" max="1" step="0.01"></div>
     <label class="chk"><input type="checkbox" id="loopSync"> Snap loops to whole bars when the metronome is on</label>
-    <p class="dim small" id="bpmLockNote" hidden>Tempo is locked to the current loop. Clear the loop to change it.</p>
   </section>
-
-  <section class="card" id="takesCard">
+  <section>
+    <h3>Looper</h3>
+    <button id="lExport">Save loop as WAV</button>
+  </section>
+  <section>
     <h3>Takes</h3>
-    <p class="dim small" id="noTakes">Tap ● to record what you hear (guitar + loop, no click). Takes download as WAV.</p>
+    <p class="dim" id="noTakes">Tap the red record button to capture what you hear (guitar + loop, no click).</p>
     <ul id="takes"></ul>
   </section>
-  <div class="spacer"></div>
-</main>
+  <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
+</aside>
 
-<footer class="looper" id="looper">
-  <div class="lbar"><i id="lProg"></i><span id="lLabel">Looper: empty</span><span id="lInfo"></span></div>
-  <div class="lbtns">
-    <button id="lUndo" aria-label="Undo layer">↶</button>
-    <button id="lRedo" aria-label="Redo layer">↷</button>
-    <button id="lMain" class="main" aria-label="Record / overdub / play">REC</button>
-    <button id="lStop" aria-label="Stop or play">■</button>
-    <button id="lClear" aria-label="Clear loop">✕</button>
+<!-- first-run overlay -->
+<div class="overlay" id="intro">
+  <div class="introbox">
+    <div class="brand big"><svg viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><span>Brain Jar <b>FX</b></span></div>
+    <p class="dim">Guitar effects lab: amp, pedals, looper, tuner.</p>
+    <p><b>Plug in wired headphones first.</b> The phone speaker will feed back into the guitar input.</p>
+    <p class="dim">Guitar goes into the mic side of the 3.5&nbsp;mm jack (TRRS splitter or your buffer box).</p>
+    <button id="btnStart" class="startbtn">Power up</button>
   </div>
-  <div class="lfoot">
-    <label>Loop level <input type="range" id="loopLevel" min="0" max="1.5" step="0.01"></label>
-    <button id="lExport" class="small">Save loop WAV</button>
-  </div>
-</footer>
+</div>
 
 <div class="overlay" id="tuner" hidden>
   <div class="tunerbox">
-    <div class="note" id="tNote">–</div>
-    <div class="gauge"><i class="center"></i><i id="tNeedle" class="needle"></i></div>
-    <div class="cents"><span id="tCents">&nbsp;</span><span id="tHz">&nbsp;</span></div>
-    <label class="chk"><input type="checkbox" id="tMute" checked> Mute output while tuning</label>
-    <button id="tClose" class="wide">Done</button>
+    <div><div class="ttitle">Frequency Analyzer</div><div class="note" id="tNote">–</div></div>
+    <div class="tright">
+      <div class="gauge"><i class="center"></i><i id="tNeedle" class="needle"></i></div>
+      <div class="cents"><span id="tCents">Play a single string</span><span id="tHz">&nbsp;</span></div>
+      <label class="chk"><input type="checkbox" id="tMute" checked> Mute output while tuning</label>
+      <button id="tClose" class="wide">Done</button>
+    </div>
   </div>
 </div>
 

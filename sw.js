@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION whenever you change any file.
-const VERSION = 'guitarfx-v1';
+const VERSION = 'brainjar-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

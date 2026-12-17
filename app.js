@@ -30,89 +30,163 @@ function setParam(k, v, { push = true } = {}) {
 // ------------------------------------------------------------------ pedalboard definition
 const pct = { min: 0, max: 1, step: 0.01, fmt: (v) => (v * 10).toFixed(1) };
 const db = (min, max) => ({ min, max, step: 0.5, fmt: (v) => (v > 0 ? '+' : '') + Number(v).toFixed(1) + ' dB' });
-const SECTIONS = [
-  { title: 'Input', toggle: 'gateOn', toggleLabel: 'Noise gate', controls: [
-    { k: 'inputGain', label: 'Input gain', ...db(-12, 24) },
-    { k: 'gateThresh', label: 'Gate threshold', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
-  { title: 'Drive', toggle: 'driveOn', controls: [
+// Modules in signal-chain order. name = themed name, sub = plain-language effect name.
+const MODULES = [
+  { id: 'jar', name: 'The Jar', sub: 'input · noise gate', toggle: 'gateOn', fsLabel: 'Synapse gate', art: 'jar', controls: [
+    { k: 'inputGain', label: 'Brain stem', ...db(-12, 24) },
+    { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
+  { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
-  { title: 'Amp', toggle: 'ampOn', seg: { k: 'ampModel', options: AMP_MODELS.map((m) => m.name) }, controls: [
+  { id: 'amp', name: 'Cortex', sub: 'amplifier', toggle: 'ampOn', fsLabel: 'Amp power',
+    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 3, controls: [
     { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
     { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct }] },
-  { title: 'Cabinet', toggle: 'cabOn', seg: { k: 'cabType', options: ['1x12 combo', '4x12 stack'] }, controls: [] },
-  { title: 'Chorus', toggle: 'chorusOn', controls: [
+  { id: 'cab', name: 'Resonance Chamber', sub: 'speaker cabinet', toggle: 'cabOn', art: 'cone',
+    chan: { k: 'cabType', options: ['1 cell', '4 cells'], hint: ['1x12', '4x12'] }, controls: [] },
+  { id: 'chorus', name: 'Twin Minds', sub: 'chorus', toggle: 'chorusOn', controls: [
     { k: 'chorusRate', label: 'Rate', ...pct }, { k: 'chorusDepth', label: 'Depth', ...pct }, { k: 'chorusMix', label: 'Mix', ...pct }] },
-  { title: 'Delay', toggle: 'delayOn',
-    select: { k: 'delaySync', label: 'Sync to tempo', options: [[0, 'Off (use time)'], [1, '1/4'], [0.75, 'Dotted 1/8'], [0.5, '1/8'], [1 / 3, '1/8 triplet'], [0.25, '1/16']] },
+  { id: 'delay', name: 'Echo Memory', sub: 'delay', toggle: 'delayOn',
+    select: { k: 'delaySync', options: [[0, 'Free time'], [1, 'Sync 1/4'], [0.75, 'Sync dotted 1/8'], [0.5, 'Sync 1/8'], [1 / 3, 'Sync 1/8 triplet'], [0.25, 'Sync 1/16']] },
     controls: [
       { k: 'delayTime', label: 'Time', min: 20, max: 2000, step: 5, fmt: (v) => v + ' ms' },
-      { k: 'delayFeedback', label: 'Feedback', min: 0, max: 0.95, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' },
+      { k: 'delayFeedback', label: 'Repeats', min: 0, max: 0.95, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' },
       { k: 'delayTone', label: 'Tone', ...pct }, { k: 'delayMix', label: 'Mix', ...pct }] },
-  { title: 'Reverb', toggle: 'reverbOn', controls: [
+  { id: 'reverb', name: 'Deep Space', sub: 'reverb', toggle: 'reverbOn', controls: [
     { k: 'reverbSize', label: 'Size', ...pct }, { k: 'reverbDamp', label: 'Damping', ...pct }, { k: 'reverbMix', label: 'Mix', ...pct }] },
-  { title: 'Output', toggle: 'monitor', toggleLabel: 'Hear live guitar', controls: [
+  { id: 'output', name: 'Transmitter', sub: 'output', toggle: 'monitor', fsLabel: 'Live signal', art: 'antenna', cols: 1, controls: [
     { k: 'master', label: 'Master', ...db(-24, 6) }] },
 ];
 
-const bound = []; // [{k, apply(v)}] to refresh UI when a preset loads
+const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+// ---- knob: drag up/down (or scroll wheel) to turn, double-tap to reset
+const ARC0 = 135, ARC = 270;
+const pt = (r, deg) => { const a = (deg * Math.PI) / 180; return [32 + r * Math.cos(a), 32 + r * Math.sin(a)]; };
+function arcPath(r, a0, a1) {
+  const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function makeKnob(c) {
+  const k = el('div', 'knob');
+  k.dataset.k = c.k;
+  k.innerHTML = `<svg viewBox="0 0 64 64"><path class="track" d="${arcPath(28, ARC0, ARC0 + ARC)}"/><path class="val"/>
+    <circle class="cap" cx="32" cy="32" r="20"/><line class="ptr" x1="32" y1="32" x2="32" y2="16"/></svg>
+    <div class="kv"></div><div class="kl">${c.label}</div>`;
+  const val = k.querySelector('.val'), ptr = k.querySelector('.ptr'), kv = k.querySelector('.kv');
+  const norm = (v) => (v - c.min) / (c.max - c.min);
+  const apply = (v) => {
+    const n = Math.max(0, Math.min(1, norm(Number(v)))), a = ARC0 + ARC * n;
+    val.setAttribute('d', n > 0.002 ? arcPath(28, ARC0, a) : '');
+    const [x, y] = pt(17, a); ptr.setAttribute('x2', x.toFixed(2)); ptr.setAttribute('y2', y.toFixed(2));
+    kv.textContent = c.fmt(Number(v));
+  };
+  const setFromNorm = (n) => {
+    n = Math.max(0, Math.min(1, n));
+    let v = c.min + n * (c.max - c.min);
+    v = Math.round(v / c.step) * c.step; v = Number(v.toFixed(4));
+    if (v !== params[c.k]) { setParam(c.k, v); apply(v); }
+  };
+  let startY = 0, startN = 0, moved = false, lastTap = 0, hideT = null;
+  const show = () => { k.classList.add('active'); clearTimeout(hideT); };
+  const hide = () => { hideT = setTimeout(() => k.classList.remove('active'), 900); };
+  k.addEventListener('pointerdown', (e) => { k.setPointerCapture(e.pointerId); startY = e.clientY; startN = norm(params[c.k]); moved = false; show(); });
+  k.addEventListener('pointermove', (e) => {
+    if (!k.hasPointerCapture(e.pointerId)) return;
+    const dy = startY - e.clientY;
+    if (Math.abs(dy) > 3) moved = true;
+    if (moved) setFromNorm(startN + dy / 160);
+  });
+  k.addEventListener('pointerup', () => {
+    hide();
+    if (moved) return;
+    const now = performance.now();
+    if (now - lastTap < 350) { setParam(c.k, DEFAULTS[c.k]); apply(DEFAULTS[c.k]); show(); hide(); }
+    lastTap = now;
+  });
+  k.addEventListener('wheel', (e) => { e.preventDefault(); show(); setFromNorm(norm(params[c.k]) - Math.sign(e.deltaY) * 0.02); hide(); }, { passive: false });
+  bound.push({ k: c.k, apply });
+  return k;
+}
+
+const JAR_SVG = `<svg class="jarart" viewBox="0 0 140 160" aria-hidden="true">
+  <rect x="44" y="2" width="52" height="7" rx="2" fill="#7f8e95"/>
+  <rect x="30" y="8" width="80" height="12" rx="3" fill="#a7b4ba"/>
+  <rect x="30" y="16" width="80" height="4" fill="#5e6a70"/>
+  <g class="spark" stroke="#9ff" stroke-width="1.6" fill="none"><path d="M50 9 l-4 -4 l4 1 l-3 -5"/><path d="M90 9 l4 -4 l-4 1 l3 -5"/></g>
+  <rect x="24" y="20" width="92" height="118" rx="16" fill="#061614" stroke="#b9e9df" stroke-opacity="0.55" stroke-width="2"/>
+  <rect class="fluid" x="27" y="34" width="86" height="101" rx="13" fill="url(#fluidgrad)"/>
+  <path d="M27 36 q11 -4 21 0 t21 0 t22 0 t22 0" stroke="#7ff7de" stroke-opacity="0.6" stroke-width="1.5" fill="none"/>
+  <line x1="70" y1="20" x2="70" y2="62" stroke="#c7d3d8" stroke-width="2"/>
+  <g class="braing">
+    <path d="M70 120 q-4 8 0 16" stroke="#d9558f" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <g fill="url(#braingrad)" stroke="#a8336b" stroke-width="1">
+      <path d="M70 64 C52 60 38 72 40 88 C30 96 36 114 50 114 C56 124 70 122 70 116 C70 122 84 124 90 114 C104 114 110 96 100 88 C102 72 88 60 70 64 Z"/>
+    </g>
+    <g stroke="#b13a73" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.8">
+      <path d="M70 66 C67 80 73 96 70 116"/>
+      <path d="M50 76 q8 2 6 10 q-2 7 6 9"/><path d="M45 96 q8 -2 10 6 q2 6 9 4"/><path d="M54 108 q4 -6 10 -3"/>
+      <path d="M90 76 q-8 2 -6 10 q2 7 -6 9"/><path d="M95 96 q-8 -2 -10 6 q-2 6 -9 4"/><path d="M86 108 q-4 -6 -10 -3"/>
+    </g>
+    <circle cx="70" cy="64" r="3" fill="#c7d3d8"/>
+  </g>
+  <circle class="bub" cx="40" cy="132" r="2.5" fill="#bffbee"/><circle class="bub" cx="98" cy="130" r="2" fill="#bffbee"/>
+  <circle class="bub" cx="84" cy="134" r="1.6" fill="#bffbee"/><circle class="bub" cx="55" cy="133" r="1.8" fill="#bffbee"/>
+  <rect x="24" y="20" width="92" height="118" rx="16" fill="url(#glassgrad)"/>
+  <rect x="20" y="136" width="100" height="18" rx="4" fill="#2b353b"/>
+  <circle cx="40" cy="145" r="3" fill="#ffb547"/><circle cx="52" cy="145" r="3" fill="#34f0c8"/><circle cx="64" cy="145" r="3" fill="#ff6fae"/>
+  <rect x="80" y="141" width="30" height="8" rx="2" fill="#0b0f11"/>
+</svg>`;
+
 function buildBoard() {
   const board = $('board');
-  for (const s of SECTIONS) {
-    const card = document.createElement('section');
-    card.className = 'card pedal';
-    const head = document.createElement('div'); head.className = 'cardhead';
-    const h = document.createElement('h3'); h.textContent = s.title; head.appendChild(h);
-    if (s.toggle) {
-      const wrap = document.createElement('label'); wrap.className = 'swlab';
-      if (s.toggleLabel) wrap.append(s.toggleLabel);
-      const sw = document.createElement('span'); sw.className = 'sw';
-      sw.innerHTML = '<input type="checkbox"><span></span>';
-      const cb = sw.querySelector('input');
-      const isPedal = s.toggle !== 'monitor' && s.toggle !== 'gateOn';
-      const apply = (v) => { cb.checked = !!v; if (isPedal) { card.classList.toggle('off', !v); card.classList.toggle('onstate', !!v); } };
-      cb.addEventListener('change', () => { setParam(s.toggle, cb.checked); apply(cb.checked); });
-      bound.push({ k: s.toggle, apply });
-      wrap.appendChild(sw); head.appendChild(wrap);
-    }
-    card.appendChild(head);
-    if (s.seg) {
-      const seg = document.createElement('div'); seg.className = 'seg';
-      const btns = s.seg.options.map((name, i) => {
-        const b = document.createElement('button'); b.textContent = name;
-        b.addEventListener('click', () => { setParam(s.seg.k, i); apply(i); });
-        seg.appendChild(b); return b;
+  for (const m of MODULES) {
+    const p = el('section', 'pedal ' + m.id);
+    const isAmp = m.id === 'amp';
+    const host = isAmp ? el('div', 'panel') : p;
+    const head = el('div', 'phead', `<i class="led"></i><div class="pname">${m.name}</div><div class="psub">${m.sub}</div>`);
+    if (isAmp) { host.appendChild(head); host.appendChild(el('div', 'tubes', '<i></i><i></i><i></i><i></i>')); p.appendChild(host); }
+    else p.appendChild(head);
+    if (m.art === 'jar') p.appendChild(el('div', '', JAR_SVG).firstElementChild);
+    if (m.art === 'cone') p.appendChild(el('div', 'cone', '<i></i>'));
+    if (m.art === 'antenna') p.insertBefore(el('div', 'antenna'), head);
+    if (m.chan) {
+      const row = el('div', 'chan');
+      const btns = m.chan.options.map((name, i) => {
+        const b = el('button', '', name); b.title = m.chan.hint[i];
+        b.addEventListener('click', () => { setParam(m.chan.k, i); apply(i); });
+        row.appendChild(b); return b;
       });
       const apply = (v) => btns.forEach((b, i) => b.classList.toggle('sel', i === (v | 0)));
-      bound.push({ k: s.seg.k, apply }); card.appendChild(seg);
+      bound.push({ k: m.chan.k, apply }); host.appendChild(row);
     }
-    if (s.select) {
-      const row = document.createElement('div'); row.className = 'selrow';
-      row.append(s.select.label);
-      const sel = document.createElement('select');
-      s.select.options.forEach(([v, name]) => { const o = document.createElement('option'); o.value = v; o.textContent = name; sel.appendChild(o); });
-      const apply = (v) => {
-        let best = 0; s.select.options.forEach(([ov], i) => { if (Math.abs(ov - v) < 1e-3) best = i; });
-        sel.selectedIndex = best; updateDelayTimeEnabled();
-      };
-      sel.addEventListener('change', () => { setParam(s.select.k, Number(sel.value)); updateDelayTimeEnabled(); });
-      bound.push({ k: s.select.k, apply }); row.appendChild(sel); card.appendChild(row);
+    if (m.select) {
+      const sel = el('select');
+      m.select.options.forEach(([v, name]) => { const o = el('option', '', name); o.value = v; sel.appendChild(o); });
+      const apply = (v) => { let best = 0; m.select.options.forEach(([ov], i) => { if (Math.abs(ov - v) < 1e-3) best = i; }); sel.selectedIndex = best; updateDelayTimeEnabled(); };
+      sel.addEventListener('change', () => { setParam(m.select.k, Number(sel.value)); updateDelayTimeEnabled(); });
+      bound.push({ k: m.select.k, apply }); host.appendChild(sel);
     }
-    const grid = document.createElement('div'); grid.className = 'ctls'; card.appendChild(grid);
-    for (const c of s.controls) {
-      const div = document.createElement('div'); div.className = 'ctl'; div.dataset.k = c.k;
-      div.innerHTML = `<label>${c.label} <output></output></label><input type="range" min="${c.min}" max="${c.max}" step="${c.step}">`;
-      const r = div.querySelector('input'), out = div.querySelector('output');
-      const apply = (v) => { r.value = v; out.textContent = c.fmt(Number(v)); };
-      r.addEventListener('input', () => { const v = Number(r.value); out.textContent = c.fmt(v); setParam(c.k, v); });
-      r.addEventListener('dblclick', () => { apply(DEFAULTS[c.k]); setParam(c.k, DEFAULTS[c.k]); });
-      bound.push({ k: c.k, apply }); grid.appendChild(div);
+    if (m.controls.length) {
+      const cols = m.cols || (m.controls.length === 1 ? 1 : 2);
+      const grid = el('div', 'knobs k' + cols);
+      m.controls.forEach((c) => grid.appendChild(makeKnob(c)));
+      host.appendChild(grid);
     }
-    board.appendChild(card);
+    // footswitch
+    const fs = el('button', 'fs'); fs.setAttribute('aria-label', (m.fsLabel || m.name) + ' on/off');
+    const lab = el('div', 'fslab', m.fsLabel || 'Engage');
+    const apply = (v) => p.classList.toggle('on', !!v);
+    fs.addEventListener('click', () => { const v = !params[m.toggle]; setParam(m.toggle, v); apply(v); if (navigator.vibrate) navigator.vibrate(12); });
+    bound.push({ k: m.toggle, apply });
+    if (isAmp) { const f = el('div', 'ampfoot'); f.append(fs, lab); p.appendChild(f); }
+    else { p.append(fs, lab); }
+    board.appendChild(p);
   }
 }
 function updateDelayTimeEnabled() {
-  const el = document.querySelector('.ctl[data-k="delayTime"]');
-  if (el) { el.style.opacity = params.delaySync > 0 ? 0.4 : ''; el.querySelector('input').disabled = params.delaySync > 0; }
+  const k = document.querySelector('.knob[data-k="delayTime"]');
+  if (k) k.classList.toggle('disabled', params.delaySync > 0);
 }
 function refreshUI() {
   for (const b of bound) b.apply(params[b.k]);
@@ -121,7 +195,7 @@ function refreshUI() {
   $('bpb').value = params.beatsPerBar; $('bpbOut').textContent = params.beatsPerBar;
   $('metroVol').value = params.metroVol; $('mvOut').textContent = (params.metroVol * 10).toFixed(1);
   $('loopLevel').value = params.loopLevel;
-  buildBeatDots();
+  buildBeatDots(); updateDelayTimeEnabled();
 }
 
 // ------------------------------------------------------------------ presets
@@ -235,8 +309,8 @@ async function startAudio() {
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096;
     connectInput(await getInput(store.get('gfx.device', '')).catch(() => getInput()));
     await ctx.resume();
-    $('btnPower').textContent = 'On'; $('btnPower').classList.add('on');
-    $('intro').hidden = true; $('statusCard').hidden = false;
+    $('btnPower').classList.add('on');
+    $('intro').hidden = true;
     showLatency(); listDevices(); requestWakeLock();
   } catch (e) {
     console.error(e);
@@ -246,8 +320,8 @@ async function startAudio() {
 }
 async function toggleAudio() {
   if (!ctx) return startAudio();
-  if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').textContent = 'Off'; $('btnPower').classList.remove('on'); }
-  else { await ctx.resume(); $('btnPower').textContent = 'On'; $('btnPower').classList.add('on'); requestWakeLock(); }
+  if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').classList.remove('on'); }
+  else { await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
 }
 function showLatency() {
   if (!ctx) return;
@@ -291,26 +365,29 @@ function onMeter(m) {
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
   $('mIn').style.width = toPct(m.inPeak) + '%'; $('mOut').style.width = toPct(m.outPeak) + '%';
   if (m.inPeak > 0.98) { $('clipIn').classList.add('on'); clearTimeout(onMeter._c); onMeter._c = setTimeout(() => $('clipIn').classList.remove('on'), 1500); }
+  const root = document.documentElement.style;
+  root.setProperty('--lvl', Math.min(1, toPct(m.inPeak) / 100).toFixed(2));
+  root.setProperty('--gate', m.gate > 0.5 ? '1' : '0');
   if (params.metroOn) setBeat(m.beat);
   updateLooper(m.loop);
 }
 
 // ------------------------------------------------------------------ looper UI
-const LOOP_LABEL = { empty: 'Looper: empty', rec: 'Recording…', play: 'Playing', odub: 'Overdubbing', stop: 'Stopped' };
+const LOOP_LABEL = { empty: 'Thought Loop', rec: 'Recording', play: 'Looping', odub: 'Overdub', stop: 'Paused' };
 const MAIN_LABEL = { empty: 'REC', rec: 'PLAY', play: 'DUB', odub: 'PLAY', stop: 'PLAY' };
 function updateLooper(l) {
   loopInfo = l;
   const el = $('looper');
   el.className = 'looper ' + l.state;
   let label = LOOP_LABEL[l.state];
-  if (l.state === 'rec' && l.target) label = 'Finishing bar…';
+  if (l.state === 'rec' && l.target) label = 'To bar line';
   $('lLabel').textContent = label;
   $('lMain').textContent = MAIN_LABEL[l.state];
   const fs = ctx ? ctx.sampleRate : 48000;
   let prog = 0, info = '';
   if (l.state === 'rec') { prog = l.target ? l.recLen / l.target : (l.recLen / fs % 4) / 4; info = (l.recLen / fs).toFixed(1) + ' s'; }
-  else if (l.len) { prog = l.pos / l.len; info = `${(l.len / fs).toFixed(1)} s${l.bars ? ' · ' + l.bars + ' bar' + (l.bars > 1 ? 's' : '') : ''} · ${l.layers} layer${l.layers > 1 ? 's' : ''}`; }
-  $('lProg').style.width = (prog * 100).toFixed(1) + '%';
+  else if (l.len) { prog = l.pos / l.len; info = `${(l.len / fs).toFixed(1)}s${l.bars ? ' · ' + l.bars + 'bar' : ''} · ${l.layers}L`; }
+  $('lProg').setAttribute('stroke-dashoffset', (100 - Math.min(1, prog) * 100).toFixed(1));
   $('lInfo').textContent = info;
   $('lUndo').disabled = !(l.layers > 0) || l.state === 'rec';
   $('lRedo').disabled = !(l.redo > 0);
@@ -320,7 +397,7 @@ function updateLooper(l) {
   $('bpmLockNote').hidden = !locked;
 }
 function loopCmd(cmd) {
-  if (!ctx) { toast('Tap Start first'); return; }
+  if (!ctx) { toast('Power up first (top-right button)'); return; }
   if (cmd === 'clear' && loopInfo.layers > 1 && !confirm('Clear the whole loop?')) return;
   send({ type: 'loop', cmd });
   if (navigator.vibrate) navigator.vibrate(15);
@@ -351,7 +428,7 @@ function tap() {
 
 // ------------------------------------------------------------------ recording takes
 function toggleTake() {
-  if (!ctx) { toast('Tap Start first'); return; }
+  if (!ctx) { toast('Power up first (top-right button)'); return; }
   const btn = $('btnRec');
   if (!btn.classList.contains('on')) {
     recChunks = []; recStart = performance.now();
@@ -371,7 +448,7 @@ function finishTake() {
   li.querySelector('audio').src = url; li.querySelector('a').href = url;
   li.querySelector('button').addEventListener('click', () => { URL.revokeObjectURL(url); li.remove(); $('noTakes').hidden = !!$('takes').children.length; });
   $('takes').prepend(li); $('noTakes').hidden = true;
-  toast('Take saved below. Tap Download WAV to keep it.');
+  toast('Take saved. Open the menu (☰) to play or download it.');
 }
 
 // ------------------------------------------------------------------ tuner (YIN pitch detection on the dry input)
@@ -415,7 +492,7 @@ function tunerLoop(t) {
   $('tHz').textContent = smoothHz.toFixed(1) + ' Hz';
 }
 function openTuner() {
-  if (!ctx) { toast('Tap Start first'); return; }
+  if (!ctx) { toast('Power up first (top-right button)'); return; }
   $('tuner').hidden = false; tunerOn = true; smoothHz = 0;
   monitorBefore = params.monitor;
   if ($('tMute').checked) send({ type: 'params', params: { monitor: false } });
@@ -428,7 +505,7 @@ function closeTuner() {
 
 // ------------------------------------------------------------------ wire up
 function init() {
-  buildBoard(); refreshUI(); updateDelayTimeEnabled();
+  buildBoard(); refreshUI();
   fillPresetSelect(store.get('gfx.lastPreset', ''));
   $('btnPower').addEventListener('click', toggleAudio);
   $('btnRec').addEventListener('click', toggleTake);
@@ -438,7 +515,11 @@ function init() {
   $('selDevice').addEventListener('change', (e) => changeDevice(e.target.value));
   $('selPreset').addEventListener('change', (e) => e.target.value && loadPreset(e.target.value));
   $('btnSavePreset').addEventListener('click', savePreset);
-  $('btnMore').addEventListener('click', () => ($('presetMore').hidden = !$('presetMore').hidden));
+  const openDrawer = (o) => { $('drawer').classList.toggle('open', o); $('scrim').hidden = !o; $('drawer').setAttribute('aria-hidden', String(!o)); };
+  $('btnMenu').addEventListener('click', () => openDrawer(true));
+  $('drawerClose').addEventListener('click', () => openDrawer(false));
+  $('scrim').addEventListener('click', () => openDrawer(false));
+  $('btnStart').addEventListener('click', startAudio);
   $('btnDelPreset').addEventListener('click', deletePreset);
   $('btnExportPreset').addEventListener('click', exportPresets);
   $('fileImport').addEventListener('change', (e) => { if (e.target.files[0]) importPresets(e.target.files[0]); e.target.value = ''; });
@@ -455,7 +536,7 @@ function init() {
   $('lUndo').addEventListener('click', () => loopCmd('undo'));
   $('lRedo').addEventListener('click', () => loopCmd('redo'));
   $('lClear').addEventListener('click', () => loopCmd('clear'));
-  $('lExport').addEventListener('click', () => (ctx ? send({ type: 'exportLoop' }) : toast('Tap Start first')));
+  $('lExport').addEventListener('click', () => (ctx ? send({ type: 'exportLoop' }) : toast('Power up first (top-right button)')));
   updateLooper(loopInfo);
   if (!STANDALONE && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

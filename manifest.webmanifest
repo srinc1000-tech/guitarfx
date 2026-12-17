@@ -1,16 +1,29 @@
 {
-  "name": "GuitarFX",
-  "short_name": "GuitarFX",
-  "description": "Guitar amp, effects, looper, tuner and metronome",
+  "name": "Brain Jar FX",
+  "short_name": "Brain Jar FX",
+  "description": "Guitar effects lab: amp, pedals, looper, tuner and metronome",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#121316",
-  "theme_color": "#121316",
+  "orientation": "landscape",
+  "background_color": "#07090c",
+  "theme_color": "#07090c",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

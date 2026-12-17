@@ -1,6 +1,6 @@
-# GuitarFX: web prototype
+# Brain Jar FX: guitar effects lab (web version)
 
-A mobile guitar effects app: noise gate, drive pedal, 3-voice amp, cabinet sim, chorus, delay (free or tempo-synced), reverb, a tempo-synced looper with overdub/undo/redo, tuner, metronome, presets and WAV recording.
+A mobile guitar effects app with a retro sci-fi brain-in-a-jar theme: noise gate, drive pedal, 3-voice amp, cabinet sim, chorus, delay (free or tempo-synced), reverb, a tempo-synced looper with overdub/undo/redo, tuner, metronome, presets and WAV recording.
 
 This is the web version, built to dial in the sound and controls before the native Android app. Everything was written from scratch; no code from GarageBand, Loopy Pro or any other app is used.
 
