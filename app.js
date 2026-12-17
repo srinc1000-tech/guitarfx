@@ -541,6 +541,9 @@ function init() {
     $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
     $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
   });
+  $('hCapOn').checked = hs.showCaption; $('hCap').value = hs.caption;
+  $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });
+  $('hCap').addEventListener('input', (e) => { hs.caption = e.target.value; Holo.save(); });
   $('hAuto').addEventListener('change', (e) => { hs.auto = e.target.checked; Holo.save(); Holo.update(); });
   $('hMirror').addEventListener('change', (e) => { hs.mirror = e.target.checked; Holo.save(); Holo.applyTransform(); });
   $('hFlip').addEventListener('change', (e) => { hs.flip = e.target.checked; Holo.save(); Holo.applyTransform(); });

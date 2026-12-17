@@ -5,7 +5,7 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { auto: true, mirror: true, flip: false, size: 1, spin: 0.5, react: 0.7 };
+  const S = { auto: true, mirror: true, flip: false, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true };
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   const save = () => { try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} };
 
@@ -130,8 +130,13 @@ const Holo = (() => {
     const dt = Math.min(0.05, (t - last) / 1000); last = t;
     readAudio(dt);
 
-    const W = canvas.width, H = canvas.height, cx = W / 2, cy = H * 0.47;
-    const scale = Math.min(W, H) * 0.34 * S.size * (1 + 0.10 * bass * S.react + 0.04 * level);
+    const W = canvas.width, H = canvas.height, cx = W / 2;
+    const cap = S.showCaption && S.caption.trim();
+    const capH = cap ? H * 0.16 : 0;              // band reserved for the caption
+    const avail = H - capH;                         // brain spans about +0.8 .. -0.95 units vertically
+    const base = Math.min(avail / 1.85, W / 2.15);  // as big as fits on screen
+    const scale = base * S.size * (1 + 0.08 * bass * S.react + 0.03 * level);
+    const cy = avail * 0.46;
     angle += dt * (0.25 + S.spin * 1.4) * (1 + level * 0.8);
     const ca = Math.cos(angle), sa = Math.sin(angle);
     const tilt = 0.32 + 0.05 * Math.sin(t / 1700), ct = Math.cos(tilt), st = Math.sin(tilt);
@@ -143,23 +148,23 @@ const Holo = (() => {
     // glow halo behind the brain
     g.globalCompositeOperation = 'lighter';
     const halo = g.createRadialGradient(cx, cy, scale * 0.1, cx, cy, scale * 1.5);
-    halo.addColorStop(0, `rgba(52,240,200,${0.10 + 0.25 * level})`);
+    halo.addColorStop(0, `rgba(52,240,200,${0.08 + 0.22 * level})`);
     halo.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = halo; g.fillRect(cx - scale * 1.6, cy - scale * 1.6, scale * 3.2, scale * 3.2);
 
     // pedestal rings under the brain
-    const ry = cy + scale * 1.18;
+    const ry = cy + base * S.size * 0.97;
     for (let k = 0; k < 3; k++) {
-      const rr = scale * (0.75 + k * 0.22) * (1 + 0.06 * level);
+      const rr = scale * (0.42 + k * 0.14) * (1 + 0.06 * level);
       g.strokeStyle = `rgba(52,240,200,${(0.35 - k * 0.09) * (0.5 + level)})`;
       g.lineWidth = Math.max(1, W / 700);
-      g.beginPath(); g.ellipse(cx, ry, rr, rr * 0.18, 0, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.ellipse(cx, ry, rr, rr * 0.16, 0, 0, Math.PI * 2); g.stroke();
     }
     // rotating ticks on the pedestal
     g.fillStyle = `rgba(255,111,174,${0.4 + 0.6 * level})`;
     for (let k = 0; k < 24; k++) {
-      const a = angle * 0.6 + (k / 24) * Math.PI * 2, rr = scale * 0.97;
-      const px = cx + Math.cos(a) * rr, py = ry + Math.sin(a) * rr * 0.18;
+      const a = angle * 0.6 + (k / 24) * Math.PI * 2, rr = scale * 0.56;
+      const px = cx + Math.cos(a) * rr, py = ry + Math.sin(a) * rr * 0.16;
       const sz = Math.max(2, W / 500) * (Math.sin(a) > 0 ? 1.2 : 0.7);
       g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
     }
@@ -204,6 +209,22 @@ const Holo = (() => {
         for (let k = 0; k < arr.length; k += 3) { const s = arr[k + 2]; g.rect(arr[k] - s / 2, arr[k + 1] - s / 2, s, s); }
         g.fill();
       }
+    }
+
+    // caption
+    if (cap) {
+      const fs = Math.round(capH * 0.66);
+      g.font = `900 ${fs}px "Eurostile","Michroma","Orbitron","Arial Black",system-ui,sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      const ty = H - capH * 0.52, flick = 0.85 + 0.15 * Math.sin(t / 90) * Math.sin(t / 37);
+      let tw0 = g.measureText(cap).width;
+      if (tw0 > W * 0.92) { g.font = `900 ${Math.round(fs * W * 0.92 / tw0)}px "Eurostile","Michroma","Orbitron","Arial Black",system-ui,sans-serif`; }
+      g.globalCompositeOperation = 'lighter';
+      g.shadowColor = `rgba(255,111,174,${0.6 + 0.4 * level})`; g.shadowBlur = fs * (0.35 + 0.5 * level);
+      g.fillStyle = `rgba(255,140,195,${(0.75 + 0.25 * level) * flick})`;
+      g.fillText(cap, cx, ty);
+      g.shadowBlur = 0;
+      g.fillStyle = `rgba(255,235,245,${0.35 * flick})`; g.fillText(cap, cx, ty);
     }
 
     // faint scanline shimmer
