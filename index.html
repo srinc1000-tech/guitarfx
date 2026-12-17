@@ -28,6 +28,9 @@
     <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z" fill="currentColor"/></svg>
   </button>
   <button id="btnRec" class="tb icon rec" aria-label="Record take"><i></i></button>
+  <button id="btnHolo" class="tb icon" aria-label="Hologram preview">
+    <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 3v18 M4 7.5l8 4.5 8-4.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></svg>
+  </button>
   <button id="btnMenu" class="tb icon" aria-label="Menu">
     <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
   </button>
@@ -78,6 +81,16 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" aria-hidden="true">
   <div class="dhead"><h2>Lab settings</h2><button id="drawerClose" class="tb icon" aria-label="Close">✕</button></div>
+  <section>
+    <h3>Hologram (holobox)</h3>
+    <label class="chk"><input type="checkbox" id="hAuto"> Show hologram when the phone is face down</label>
+    <label class="chk"><input type="checkbox" id="hMirror"> Mirror left/right (needed for a 45° reflector)</label>
+    <label class="chk"><input type="checkbox" id="hFlip"> Flip upside down</label>
+    <div class="ctl"><label>Size <output id="hSizeOut"></output></label><input type="range" id="hSize" min="0.5" max="1.6" step="0.01"></div>
+    <div class="ctl"><label>Spin speed <output id="hSpinOut"></output></label><input type="range" id="hSpin" min="0" max="1" step="0.01"></div>
+    <div class="ctl"><label>Sound reaction <output id="hReactOut"></output></label><input type="range" id="hReact" min="0" max="1" step="0.01"></div>
+    <button id="hPreview" style="margin-top:10px">Preview hologram (tap to exit)</button>
+  </section>
   <section>
     <h3>Display</h3>
     <button id="btnFull">Full screen on / off</button>
@@ -136,9 +149,12 @@
   </div>
 </div>
 
+<div class="holo" id="holo" hidden><canvas id="holoCanvas"></canvas></div>
+
 <div class="toast" id="toast" hidden></div>
 
 <script src="engine.js" id="engine-src"></script>
+<script src="holo.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

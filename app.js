@@ -317,6 +317,7 @@ async function startAudio() {
     node = new AudioWorkletNode(ctx, 'guitar-engine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit' });
     node.port.onmessage = onEngineMessage;
     node.connect(ctx.destination);
+    Holo.attachAudio(ctx, node);
     send({ type: 'params', params });
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096;
     connectInput(await getInput(store.get('gfx.device', '')).catch(() => getInput()));
@@ -532,6 +533,20 @@ function init() {
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
   $('btnStart').addEventListener('click', startAudio);
+  // hologram settings
+  Holo.init();
+  const hs = Holo.S, pctTxt = (v) => Math.round(v * 100) + '%';
+  $('hAuto').checked = hs.auto; $('hMirror').checked = hs.mirror; $('hFlip').checked = hs.flip;
+  [['hSize', 'size'], ['hSpin', 'spin'], ['hReact', 'react']].forEach(([id, k]) => {
+    $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
+    $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
+  });
+  $('hAuto').addEventListener('change', (e) => { hs.auto = e.target.checked; Holo.save(); Holo.update(); });
+  $('hMirror').addEventListener('change', (e) => { hs.mirror = e.target.checked; Holo.save(); Holo.applyTransform(); });
+  $('hFlip').addEventListener('change', (e) => { hs.flip = e.target.checked; Holo.save(); Holo.applyTransform(); });
+  const preview = () => { $('drawer').classList.remove('open'); $('scrim').hidden = true; Holo.setPreview(true); toast('Tap the screen to exit the hologram', 2000); };
+  $('hPreview').addEventListener('click', preview);
+  $('btnHolo').addEventListener('click', preview);
   const setSide = (c) => { document.querySelector('.stage').classList.toggle('collapsed', c); store.set('gfx.sideCollapsed', c); };
   setSide(store.get('gfx.sideCollapsed', false));
   $('sideToggle').addEventListener('click', () => setSide(!document.querySelector('.stage').classList.contains('collapsed')));
