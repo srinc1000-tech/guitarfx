@@ -296,7 +296,11 @@ function connectInput(s) {
   source = ctx.createMediaStreamSource(stream);
   source.connect(node); source.connect(analyser);
 }
+function lockLandscape() {
+  try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch {}
+}
 async function startAudio() {
+  lockLandscape();
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome.', 6000); return; }
   try {
