@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#121316">
+<title>GuitarFX</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Guitar<b>FX</b></div>
+  <div class="meters">
+    <div class="meter" title="Input level"><span>IN</span><i id="mIn"></i><em id="clipIn"></em></div>
+    <div class="meter" title="Output level"><span>OUT</span><i id="mOut"></i></div>
+  </div>
+  <button id="btnTuner" class="icon" aria-label="Tuner">♪</button>
+  <button id="btnRec" class="icon rec" aria-label="Record take">●</button>
+  <button id="btnPower" class="power" aria-label="Start audio">Start</button>
+</header>
+
+<main>
+  <section id="intro" class="card intro">
+    <h2>Before you start</h2>
+    <p><b>Plug in headphones.</b> Using the phone speaker with the guitar input creates a feedback loop.</p>
+    <p>Guitar goes into the mic side of the 3.5&nbsp;mm jack (a TRRS adapter or your buffer box). Tap <b>Start</b> and allow the microphone.</p>
+    <p class="dim">Latency in a browser on Android is usually 40–100&nbsp;ms. The native version will cut that down.</p>
+  </section>
+
+  <section class="card status" id="statusCard" hidden>
+    <div class="row">
+      <label>Input
+        <select id="selDevice"></select>
+      </label>
+      <div class="lat"><span id="latency">–</span><small>output latency</small></div>
+    </div>
+  </section>
+
+  <section class="card presets">
+    <div class="row">
+      <select id="selPreset" aria-label="Preset"></select>
+      <button id="btnSavePreset">Save</button>
+      <button id="btnMore" aria-label="More preset actions">⋯</button>
+    </div>
+    <div class="row more" id="presetMore" hidden>
+      <button id="btnDelPreset">Delete</button>
+      <button id="btnExportPreset">Export</button>
+      <label class="btn">Import<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
+    </div>
+  </section>
+
+  <div id="board"></div>
+
+  <section class="card" id="metroCard">
+    <div class="cardhead"><h3>Metronome</h3><label class="sw"><input type="checkbox" id="metroOn"><span></span></label></div>
+    <div class="bpm">
+      <button id="bpmDown">−</button>
+      <div class="bpmval"><span id="bpmVal">100</span><small>BPM</small></div>
+      <button id="bpmUp">+</button>
+      <button id="btnTap" class="tap">Tap</button>
+    </div>
+    <div class="beats" id="beatDots"></div>
+    <div class="ctl"><label>Beats per bar <output id="bpbOut">4</output></label><input type="range" id="bpb" min="1" max="12" step="1"></div>
+    <div class="ctl"><label>Click volume <output id="mvOut">5.0</output></label><input type="range" id="metroVol" min="0" max="1" step="0.01"></div>
+    <label class="chk"><input type="checkbox" id="loopSync"> Snap loops to whole bars when the metronome is on</label>
+    <p class="dim small" id="bpmLockNote" hidden>Tempo is locked to the current loop. Clear the loop to change it.</p>
+  </section>
+
+  <section class="card" id="takesCard">
+    <h3>Takes</h3>
+    <p class="dim small" id="noTakes">Tap ● to record what you hear (guitar + loop, no click). Takes download as WAV.</p>
+    <ul id="takes"></ul>
+  </section>
+  <div class="spacer"></div>
+</main>
+
+<footer class="looper" id="looper">
+  <div class="lbar"><i id="lProg"></i><span id="lLabel">Looper: empty</span><span id="lInfo"></span></div>
+  <div class="lbtns">
+    <button id="lUndo" aria-label="Undo layer">↶</button>
+    <button id="lRedo" aria-label="Redo layer">↷</button>
+    <button id="lMain" class="main" aria-label="Record / overdub / play">REC</button>
+    <button id="lStop" aria-label="Stop or play">■</button>
+    <button id="lClear" aria-label="Clear loop">✕</button>
+  </div>
+  <div class="lfoot">
+    <label>Loop level <input type="range" id="loopLevel" min="0" max="1.5" step="0.01"></label>
+    <button id="lExport" class="small">Save loop WAV</button>
+  </div>
+</footer>
+
+<div class="overlay" id="tuner" hidden>
+  <div class="tunerbox">
+    <div class="note" id="tNote">–</div>
+    <div class="gauge"><i class="center"></i><i id="tNeedle" class="needle"></i></div>
+    <div class="cents"><span id="tCents">&nbsp;</span><span id="tHz">&nbsp;</span></div>
+    <label class="chk"><input type="checkbox" id="tMute" checked> Mute output while tuning</label>
+    <button id="tClose" class="wide">Done</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="engine.js" id="engine-src"></script>
+<script src="app.js"></script>
+</body>
+</html>
