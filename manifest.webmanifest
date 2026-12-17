@@ -4,7 +4,7 @@
   "description": "Guitar effects lab: amp, pedals, looper, tuner and metronome",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#07090c",
   "theme_color": "#07090c",
@@ -25,5 +25,9 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "display_override": [
+    "fullscreen",
+    "standalone"
   ]
 }

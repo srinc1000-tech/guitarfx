@@ -299,8 +299,16 @@ function connectInput(s) {
 function lockLandscape() {
   try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch {}
 }
+async function goFullscreen() { // hides Chrome's bars and Android's status/navigation bars
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    }
+  } catch {}
+  lockLandscape(); // orientation lock is most reliable once fullscreen
+}
 async function startAudio() {
-  lockLandscape();
+  goFullscreen();
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome.', 6000); return; }
   try {
@@ -325,7 +333,7 @@ async function startAudio() {
 async function toggleAudio() {
   if (!ctx) return startAudio();
   if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').classList.remove('on'); }
-  else { await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
+  else { goFullscreen(); await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
 }
 function showLatency() {
   if (!ctx) return;
@@ -524,6 +532,7 @@ function init() {
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
   $('btnStart').addEventListener('click', startAudio);
+  $('btnFull').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : goFullscreen()));
   $('btnDelPreset').addEventListener('click', deletePreset);
   $('btnExportPreset').addEventListener('click', exportPresets);
   $('fileImport').addEventListener('change', (e) => { if (e.target.files[0]) importPresets(e.target.files[0]); e.target.value = ''; });
