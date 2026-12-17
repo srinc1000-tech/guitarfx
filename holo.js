@@ -5,8 +5,10 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { auto: true, mirror: true, flip: false, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true };
+  const S = { v: 2, auto: true, mirror: true, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true };
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
+  // settings saved before v2 had the image upright; the holobox needs it inverted
+  if (S.v !== 2) { S.v = 2; S.flip = true; S.mirror = true; try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} }
   const save = () => { try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} };
 
   let wrap, canvas, ctx2d, running = false, raf = 0, last = 0, angle = 0;
