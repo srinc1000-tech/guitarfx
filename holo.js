@@ -112,6 +112,54 @@ const Holo = (() => {
     let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
     return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   }
+  const BIS_IMG = new Image();
+  let bisReady = false;
+  let bisGlints = [];
+  BIS_IMG.onload = () => {
+    bisReady = true;
+    try { // pick sparkle spots on the brightest parts of the crystal
+      const c = document.createElement('canvas'), w = 160, h = Math.round(160 * BIS_IMG.naturalHeight / BIS_IMG.naturalWidth);
+      c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(BIS_IMG, 0, 0, w, h);
+      const d = x.getImageData(0, 0, w, h).data, pts = [];
+      for (let yy = 2; yy < h - 2; yy += 2) for (let xx = 2; xx < w - 2; xx += 2) {
+        const i = (yy * w + xx) * 4, v = d[i] + d[i + 1] + d[i + 2];
+        if (v > 560) pts.push([xx / w, yy / h, v]);
+      }
+      pts.sort((a, b) => b[2] - a[2]);
+      for (let k = 0; k < pts.length && bisGlints.length < 24; k += Math.max(1, Math.floor(pts.length / 24))) bisGlints.push(pts[k]);
+    } catch {}
+  };
+  BIS_IMG.src = 'bismuth.jpg';
+  // Photo: "Bi-crystal" by Alchemist-hp (www.pse-mendelejew.de) + Richard Bartz, CC BY-SA 3.0, via Wikimedia Commons.
+  // Cut out onto black for the holobox. Falls back to the drawn crystal if the file can't load.
+  function drawBismuthPhoto(g, W, H, t, it, alpha) {
+    const ih = BIS_IMG.naturalHeight, iw = BIS_IMG.naturalWidth;
+    const zoom = 1 + 0.07 * Math.min(1, it / 5);
+    const h = H * 0.92 * S.size * zoom, w = (iw * h) / ih;
+    const sway = 0.025 * Math.sin(t / 1400);
+    g.save();
+    g.globalAlpha = alpha;
+    g.translate(W / 2, H / 2); g.rotate(sway);
+    // coloured glow behind the crystal
+    g.globalCompositeOperation = 'lighter';
+    g.filter = `blur(${Math.round(H * 0.05)}px)`; g.globalAlpha = alpha * 0.55;
+    g.drawImage(BIS_IMG, -w / 2, -h / 2, w, h);
+    g.filter = 'none'; g.globalAlpha = alpha;
+    g.globalCompositeOperation = 'source-over';
+    g.drawImage(BIS_IMG, -w / 2, -h / 2, w, h);
+    // star glints twinkling on the bright facets
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < bisGlints.length; i++) {
+      const tw = Math.max(0, Math.sin(t / 260 + i * 2.39)); if (tw < 0.55) continue;
+      const k = (tw - 0.55) / 0.45, x = -w / 2 + bisGlints[i][0] * w, y = -h / 2 + bisGlints[i][1] * h, r = h * 0.028 * k;
+      const sg = g.createRadialGradient(x, y, 0, x, y, r * 0.5);
+      sg.addColorStop(0, `rgba(255,255,255,${0.9 * k})`); sg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = sg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+      g.strokeStyle = `rgba(255,255,255,${0.75 * k})`; g.lineWidth = Math.max(1, h / 500);
+      g.beginPath(); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
+    }
+    g.restore();
+  }
   function drawBismuth(g, W, H, t, alpha) {
     if (alpha <= 0.001) return;
     const cx = W / 2, cy = H * 0.52, sc = Math.min(W, H) * 0.33 * S.size;
@@ -299,7 +347,7 @@ const Holo = (() => {
     let brainA = 1;
     if (S.intro && it < INTRO + 0.1) {
       const bisA = Math.min(1, it / 0.5) * Math.min(1, Math.max(0, (INTRO - it) / 0.7));
-      drawBismuth(g, W, H, t, bisA);
+      if (bisReady) drawBismuthPhoto(g, W, H, t, it, bisA); else drawBismuth(g, W, H, t, bisA);
       brainA = Math.max(0, Math.min(1, (it - (INTRO - 0.5)) / 0.8));
       if (brainA <= 0) return;
     } else if (S.intro && it < INTRO + 0.9) {
