@@ -5,7 +5,7 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true, intro: true };
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
   if (S.v !== 3) { S.v = 3; S.flip = true; S.mirror = false; try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} }
@@ -14,7 +14,7 @@ const Holo = (() => {
   let wrap, canvas, ctx2d, running = false, raf = 0, last = 0, angle = 0;
   let analyser = null, tbuf = null, fbuf = null;
   let avgDt = 0.016, level = 0, bass = 0, high = 0, prevLevel = 0, pulseCooldown = 0;
-  let showing = false, preview = false, faceDown = false;
+  let showing = false, preview = false, faceDown = false, showStart = 0;
 
   // ------------------------------------------------------------------ brain point cloud
   // cortex (two hemispheres with folds), cerebellum, brain stem
@@ -69,6 +69,107 @@ const Holo = (() => {
   const fire = new Float32Array(P.length); // per-point firing brightness
   const pulses = []; // {o: index of origin point, t: age in s}
 
+
+  // ------------------------------------------------------------------ bismuth crystal intro
+  // Original procedural render: a cluster of stepped "hopper" crystals with iridescent oxide colors.
+  const BIS = (() => {
+    const boxes = []; // {x0,x1,y0,y1,z0,z1,c:crystal, k:level}
+    const crystals = [
+      { ox: 0, oy: 0, oz: 0, A: 1.0, L: 8, rot: 0 },
+      { ox: -1.2, oy: -0.42, oz: 0.35, A: 0.55, L: 5, rot: 0.55 },
+      { ox: 1.15, oy: -0.3, oz: -0.3, A: 0.66, L: 6, rot: -0.4 },
+      { ox: 0.35, oy: -0.62, oz: 1.0, A: 0.42, L: 4, rot: 0.9 },
+    ];
+    crystals.forEach((cr, ci) => {
+      const d = cr.A / (cr.L + 1.5), hh = cr.A * 0.13;
+      for (let k = 0; k < cr.L; k++) {
+        const a = cr.A - k * d, b = a - d * 0.95, yt = -k * hh * 0.9, yb = yt - hh;
+        const frame = [[-a, a, b, a], [-a, a, -a, -b], [-a, -b, -b, b], [b, a, -b, b]]; // x0,x1,z0,z1
+        for (const [x0, x1, z0, z1] of frame) boxes.push({ x0, x1, y0: yb, y1: yt, z0, z1, c: ci, k, cr });
+      }
+      // solid base under the funnel
+      const a = cr.A - cr.L * d;
+      boxes.push({ x0: -a, x1: a, y0: -cr.L * hh * 0.9 - hh, y1: -cr.L * hh * 0.9 + hh * 0.2, z0: -a, z1: a, c: ci, k: cr.L, cr });
+    });
+    const FACES = [ // vertex index lists into the 8 corners, outward winding; type 0 top, 1 side
+      [[3, 2, 6, 7], 0], [[0, 1, 5, 4], 2], [[0, 4, 7, 3], 1], [[1, 2, 6, 5], 1], [[4, 5, 6, 7], 1], [[0, 3, 2, 1], 1],
+    ];
+    return { boxes, FACES };
+  })();
+
+  function drawBismuth(g, W, H, t, alpha) {
+    if (alpha <= 0.001) return;
+    const cx = W / 2, cy = H * 0.56, sc = Math.min(W, H) * 0.27 * S.size;
+    const an = t / 2600, ca = Math.cos(an), sa = Math.sin(an);
+    const tl = 0.62, ct = Math.cos(tl), st = Math.sin(tl);
+    const faces = [];
+    for (const b of BIS.boxes) {
+      const cr = b.cr, cr0 = Math.cos(cr.rot), sr0 = Math.sin(cr.rot);
+      const corners = [];
+      for (let i = 0; i < 8; i++) {
+        let x = (i & 1) ^ ((i >> 1) & 1) ? b.x1 : b.x0; // 0:x0 1:x1 2:x1 3:x0 pattern
+        x = [b.x0, b.x1, b.x1, b.x0, b.x0, b.x1, b.x1, b.x0][i];
+        const y = i < 4 ? b.y0 : b.y1;
+        const z = [b.z0, b.z0, b.z1, b.z1, b.z0, b.z0, b.z1, b.z1][i];
+        // crystal's own rotation + position, then cluster rotation, then camera tilt (looking down)
+        let px = x * cr0 + z * sr0 + cr.ox, pz = -x * sr0 + z * cr0 + cr.oz, py = y + cr.oy + 0.35;
+        const x1 = px * ca + pz * sa, z1 = -px * sa + pz * ca;
+        const y2 = py * ct - z1 * st, z2 = py * st + z1 * ct;
+        const f = 4 / (4 + z2);
+        corners.push([cx + x1 * f * sc, cy - y2 * f * sc, z2]);
+      }
+      // corners 0-3 bottom (y0), 4-7 top (y1); fix face index lists to this layout
+      const F = [[[4, 5, 6, 7], 0], [[0, 3, 2, 1], 2], [[0, 1, 5, 4], 1], [[2, 3, 7, 6], 1], [[1, 2, 6, 5], 1], [[3, 0, 4, 7], 1]];
+      for (const [idx, type] of F) {
+        const p = idx.map((i) => corners[i]);
+        let area = 0; for (let i = 0; i < 4; i++) { const q = p[i], r = p[(i + 1) % 4]; area += q[0] * r[1] - r[0] * q[1]; }
+        if (area >= 0) continue; // back face
+        faces.push({ p, type, z: (p[0][2] + p[1][2] + p[2][2] + p[3][2]) / 4, b });
+      }
+    }
+    faces.sort((a, b) => b.z - a.z);
+    const prevA = g.globalAlpha;
+    g.globalAlpha = alpha;
+    g.globalCompositeOperation = 'source-over';
+    // soft iridescent glow behind the cluster
+    const halo = g.createRadialGradient(cx, cy, sc * 0.1, cx, cy, sc * 1.8);
+    halo.addColorStop(0, 'rgba(190,90,255,0.35)'); halo.addColorStop(0.5, 'rgba(40,160,255,0.12)'); halo.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = halo; g.fillRect(0, 0, W, H);
+    g.lineJoin = 'round'; g.lineWidth = Math.max(1, W / 900);
+    // bismuth oxide colors: gold -> rose -> violet -> steel blue -> teal -> green-gold
+    const OX = [[44, 85, 55], [28, 80, 52], [335, 70, 58], [290, 55, 55], [225, 70, 55], [190, 75, 50], [160, 60, 48], [60, 75, 55]];
+    const ox = (u) => { u = ((u % OX.length) + OX.length) % OX.length; const i = Math.floor(u), f = u - i, a = OX[i], b = OX[(i + 1) % OX.length];
+      let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
+      return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; };
+    for (const fc of faces) {
+      const b = fc.b;
+      const [h, sat, l0] = ox(b.k * 0.85 + b.c * 1.9 + 0.5 * Math.sin(t / 1100 + b.k * 0.6));
+      const shade = fc.type === 0 ? 1.18 : fc.type === 2 ? 0.45 : 0.78 + 0.12 * Math.sin(t / 800 + b.k);
+      const L = Math.min(80, l0 * shade);
+      // metallic sheen: gradient across the face with a shifted second hue
+      const gr = g.createLinearGradient(fc.p[0][0], fc.p[0][1], fc.p[2][0], fc.p[2][1]);
+      gr.addColorStop(0, `hsl(${h},${sat}%,${Math.min(88, L + 18)}%)`);
+      gr.addColorStop(0.55, `hsl(${(h + 25) % 360},${sat}%,${L}%)`);
+      gr.addColorStop(1, `hsl(${(h + 55) % 360},${sat - 10}%,${Math.max(8, L - 16)}%)`);
+      g.fillStyle = gr;
+      g.strokeStyle = `hsla(${h},60%,88%,${fc.type === 0 ? 0.7 : 0.3})`;
+      g.beginPath(); g.moveTo(fc.p[0][0], fc.p[0][1]);
+      for (let i = 1; i < 4; i++) g.lineTo(fc.p[i][0], fc.p[i][1]);
+      g.closePath(); g.fill(); g.stroke();
+    }
+    // twinkles on the rims
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 14; i++) {
+      const fc = faces[(i * 37 + ((t / 260) | 0) * 13) % faces.length]; if (!fc || fc.type !== 0) continue;
+      const tw = 0.5 + 0.5 * Math.sin(t / 180 + i * 2.1), x = fc.p[0][0], y = fc.p[0][1], r = sc * 0.05 * tw;
+      const sg = g.createRadialGradient(x, y, 0, x, y, r);
+      sg.addColorStop(0, 'rgba(255,255,255,0.95)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = sg; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = prevA;
+  }
+
   // ------------------------------------------------------------------ setup
   function init() {
     wrap = document.getElementById('holo');
@@ -107,7 +208,7 @@ const Holo = (() => {
     if (want === showing) return;
     showing = want;
     wrap.hidden = !want;
-    if (want) { resize(); start(); } else stop();
+    if (want) { showStart = performance.now(); resize(); start(); } else stop();
   }
   function setPreview(on) { preview = on; update(); }
 
@@ -163,7 +264,21 @@ const Holo = (() => {
 
     const g = ctx2d;
     g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+
+    // bismuth intro for 5 s, then the brain fades in
+    const it = (t - showStart) / 1000, INTRO = 5;
+    let brainA = 1;
+    if (S.intro && it < INTRO + 0.1) {
+      const bisA = Math.min(1, it / 0.5) * Math.min(1, Math.max(0, (INTRO - it) / 0.7));
+      drawBismuth(g, W, H, t, bisA);
+      brainA = Math.max(0, Math.min(1, (it - (INTRO - 0.5)) / 0.8));
+      if (brainA <= 0) return;
+    } else if (S.intro && it < INTRO + 0.9) {
+      brainA = Math.min(1, (it - (INTRO - 0.5)) / 0.8);
+    }
+    g.globalAlpha = brainA;
 
     // glow halo behind the brain
     g.globalCompositeOperation = 'lighter';
@@ -257,6 +372,7 @@ const Holo = (() => {
     }
 
     // faint scanline shimmer
+    g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
     g.fillStyle = 'rgba(0,0,0,0.12)';
     const step = Math.max(3, Math.round(H / 200)), off = Math.floor((t / 40) % step);

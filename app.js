@@ -37,10 +37,6 @@ const MODULES = [
     { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
-  { id: 'amp', name: 'Cortex', sub: 'amplifier', toggle: 'ampOn', fsLabel: 'Amp power',
-    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 3, controls: [
-    { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
-    { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct }] },
   { id: 'cab', name: 'Resonance Chamber', sub: 'speaker cabinet', toggle: 'cabOn', art: 'cone',
     chan: { k: 'cabType', options: ['1 cell', '4 cells'], hint: ['1x12', '4x12'] }, controls: [] },
   { id: 'chorus', name: 'Twin Minds', sub: 'chorus', toggle: 'chorusOn', controls: [
@@ -55,6 +51,10 @@ const MODULES = [
     { k: 'reverbSize', label: 'Size', ...pct }, { k: 'reverbDamp', label: 'Damping', ...pct }, { k: 'reverbMix', label: 'Mix', ...pct }] },
   { id: 'output', name: 'Transmitter', sub: 'output', toggle: 'monitor', fsLabel: 'Live signal', art: 'antenna', cols: 1, controls: [
     { k: 'master', label: 'Master', ...db(-24, 6) }] },
+  { id: 'amp', name: 'Cortex', sub: 'amplifier', toggle: 'ampOn', fsLabel: 'Amp power',
+    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 3, controls: [
+    { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
+    { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct }] },
 ];
 
 const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
@@ -541,6 +541,8 @@ function init() {
     $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
     $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
   });
+  $('hIntro').checked = hs.intro !== false;
+  $('hIntro').addEventListener('change', (e) => { hs.intro = e.target.checked; Holo.save(); });
   $('hCapOn').checked = hs.showCaption; $('hCap').value = hs.caption;
   $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });
   $('hCap').addEventListener('input', (e) => { hs.caption = e.target.value; Holo.save(); });
