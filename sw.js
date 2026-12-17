@@ -1,6 +1,6 @@
 // Offline cache for the app shell. Bump VERSION whenever you change any file.
-const VERSION = 'brainjar-v10';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'holo.js', 'engine.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+const VERSION = 'brainjar-v11';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'holo.js', 'engine.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'fonts/michroma.woff2'];
 self.addEventListener('install', (e) => {
   // 'reload' skips the browser's HTTP cache so a new version never installs stale files
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));

@@ -1,4 +1,5 @@
 /* Brain Jar FX — retro sci-fi lab console theme (original artwork) */
+@font-face { font-family: "Michroma"; src: url("fonts/michroma.woff2") format("woff2"); font-display: swap; } /* SIL Open Font License, see fonts/OFL-michroma.txt */
 :root {
   --bg: #07090c; --panel: #11151b; --line: #26303a; --text: #e6f4f1; --dim: #7f938f;
   --fluid: #34f0c8; --brain: #ff6fae; --amber: #ffb547; --red: #ff4d5e; --green: #4cf08a;

@@ -13,7 +13,7 @@ const Holo = (() => {
 
   let wrap, canvas, ctx2d, running = false, raf = 0, last = 0, angle = 0;
   let analyser = null, tbuf = null, fbuf = null;
-  let level = 0, bass = 0, high = 0, prevLevel = 0, pulseCooldown = 0;
+  let avgDt = 0.016, level = 0, bass = 0, high = 0, prevLevel = 0, pulseCooldown = 0;
   let showing = false, preview = false, faceDown = false;
 
   // ------------------------------------------------------------------ brain point cloud
@@ -21,7 +21,7 @@ const Holo = (() => {
   const P = []; // {x,y,z,r:region 0 cortex 1 cerebellum 2 stem, ph}
   (function build() {
     let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const N = 3200;
+    const N = 4200;
     for (let i = 0; i < N; i++) {
       // even-ish sphere sampling
       const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u);
@@ -48,8 +48,23 @@ const Holo = (() => {
     }
     for (let i = 0; i < 220; i++) { // brain stem
       const t = rnd(), a = rnd() * 6.28, rad = 0.11 - 0.03 * t;
-      P.push({ x: Math.cos(a) * rad, y: -0.3 - t * 0.62, z: -0.2 - t * 0.12 + Math.sin(a) * rad, r: 2, ph: rnd() * 6.28 });
+      P.push({ x: Math.cos(a) * rad, y: -0.3 - t * 0.36, z: -0.2 - t * 0.08 + Math.sin(a) * rad, r: 2, ph: rnd() * 6.28 });
     }
+  })();
+  const EXT = (() => { // projected bounds over a full turn and the tilt wobble
+    let top = -9, bot = 9, wid = 0;
+    for (let k = 0; k < 36; k++) {
+      const an = (k / 36) * Math.PI * 2, c = Math.cos(an), s2 = Math.sin(an);
+      for (const tl of [0.27, 0.37]) {
+        const ct = Math.cos(tl), st = Math.sin(tl);
+        for (const p of P) {
+          const x1 = p.x * c + p.z * s2, z1 = -p.x * s2 + p.z * c;
+          const y2 = p.y * ct - z1 * st, z2 = p.y * st + z1 * ct, f = 3 / (3 + z2);
+          top = Math.max(top, y2 * f); bot = Math.min(bot, y2 * f); wid = Math.max(wid, Math.abs(x1 * f));
+        }
+      }
+    }
+    return { top, bot, wid };
   })();
   const fire = new Float32Array(P.length); // per-point firing brightness
   const pulses = []; // {o: index of origin point, t: age in s}
@@ -63,6 +78,7 @@ const Holo = (() => {
     window.addEventListener('resize', resize);
     window.addEventListener('devicemotion', onMotion);
     applyTransform();
+    try { document.fonts.load('40px Michroma'); } catch {}
   }
   function attachAudio(ctx, sourceNode) {
     analyser = ctx.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.6;
@@ -115,7 +131,7 @@ const Holo = (() => {
     // picked-note transient -> neural firing wave
     pulseCooldown -= dt;
     if (level > 0.06 && level > prevLevel * 1.35 + 0.02 && pulseCooldown <= 0) {
-      pulses.push({ o: (Math.random() * 3200) | 0, t: 0, s: 0.6 + level });
+      pulses.push({ o: (Math.random() * 4200) | 0, t: 0, s: 0.6 + level });
       if (pulses.length > 6) pulses.shift();
       pulseCooldown = 0.09;
     }
@@ -130,15 +146,17 @@ const Holo = (() => {
     if (!running) return;
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (t - last) / 1000); last = t;
+    avgDt = avgDt * 0.95 + dt * 0.05; // drop the glow pass if the phone can't keep up
+    const glow = avgDt < 0.026;
     readAudio(dt);
 
     const W = canvas.width, H = canvas.height, cx = W / 2;
-    const cap = S.showCaption && S.caption.trim();
-    const capH = cap ? H * 0.16 : 0;              // band reserved for the caption
-    const avail = H - capH;                         // brain spans about +0.8 .. -0.95 units vertically
-    const base = Math.min(avail / 1.85, W / 2.15);  // as big as fits on screen
-    const scale = base * S.size * (1 + 0.08 * bass * S.react + 0.03 * level);
-    const cy = avail * 0.46;
+    const cap = S.showCaption && S.caption.trim().toUpperCase();
+    const capH = cap ? H * 0.14 : 0;              // band reserved for the caption
+    const avail = H - capH, pad = H * 0.015;
+    const base = Math.min((avail - 2 * pad) / (EXT.top - EXT.bot) / 1.04, (W * 0.98) / (2 * EXT.wid)); // largest that fits, with room to pulse
+    const scale = base * S.size * (1 + 0.04 * bass * S.react + 0.02 * level);
+    const cy = pad + EXT.top * base * S.size * 1.02 + (avail - 2 * pad - (EXT.top - EXT.bot) * base * S.size * 1.04) / 2;
     angle += dt * (0.25 + S.spin * 1.4) * (1 + level * 0.8);
     const ca = Math.cos(angle), sa = Math.sin(angle);
     const tilt = 0.32 + 0.05 * Math.sin(t / 1700), ct = Math.cos(tilt), st = Math.sin(tilt);
@@ -149,15 +167,15 @@ const Holo = (() => {
 
     // glow halo behind the brain
     g.globalCompositeOperation = 'lighter';
-    const halo = g.createRadialGradient(cx, cy, scale * 0.1, cx, cy, scale * 1.5);
-    halo.addColorStop(0, `rgba(52,240,200,${0.08 + 0.22 * level})`);
+    const halo = g.createRadialGradient(cx, cy, scale * 0.1, cx, cy, scale * 1.4);
+    halo.addColorStop(0, `rgba(52,240,200,${0.16 + 0.28 * level})`);
     halo.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = halo; g.fillRect(cx - scale * 1.6, cy - scale * 1.6, scale * 3.2, scale * 3.2);
 
     // pedestal rings under the brain
-    const ry = cy + base * S.size * 0.97;
+    const ry = cy - EXT.bot * base * S.size * 0.98;
     for (let k = 0; k < 3; k++) {
-      const rr = scale * (0.42 + k * 0.14) * (1 + 0.06 * level);
+      const rr = scale * (0.3 + k * 0.12) * (1 + 0.06 * level);
       g.strokeStyle = `rgba(52,240,200,${(0.35 - k * 0.09) * (0.5 + level)})`;
       g.lineWidth = Math.max(1, W / 700);
       g.beginPath(); g.ellipse(cx, ry, rr, rr * 0.16, 0, 0, Math.PI * 2); g.stroke();
@@ -165,7 +183,7 @@ const Holo = (() => {
     // rotating ticks on the pedestal
     g.fillStyle = `rgba(255,111,174,${0.4 + 0.6 * level})`;
     for (let k = 0; k < 24; k++) {
-      const a = angle * 0.6 + (k / 24) * Math.PI * 2, rr = scale * 0.56;
+      const a = angle * 0.6 + (k / 24) * Math.PI * 2, rr = scale * 0.42;
       const px = cx + Math.cos(a) * rr, py = ry + Math.sin(a) * rr * 0.16;
       const sz = Math.max(2, W / 500) * (Math.sin(a) > 0 ? 1.2 : 0.7);
       g.fillRect(px - sz / 2, py - sz / 2, sz, sz);
@@ -186,7 +204,7 @@ const Holo = (() => {
     // project and bucket points
     for (const b of bx) b.length = 0;
     const tw = t / 1000, sparkle = high * S.react;
-    const ptSize = Math.max(1.5, W / 520);
+    const ptSize = Math.max(2, W / 400);
     for (let i = 0; i < P.length; i++) {
       const p = P[i];
       // rotate around vertical axis, then tilt toward the viewer
@@ -195,7 +213,7 @@ const Holo = (() => {
       const f = 3 / (3 + z2);
       const sx = cx + x1 * f * scale, sy = cy - y2 * f * scale;
       const depth = 0.35 + 0.65 * (1 - (z2 + 1.1) / 2.2); // nearer = brighter
-      let a = depth * (0.45 + 0.35 * level) + 0.12 * Math.sin(tw * 3 + p.ph) * sparkle;
+      let a = 0.25 + depth * (0.7 + 0.3 * level) + 0.15 * Math.sin(tw * 3 + p.ph) * sparkle;
       const fi = fire[i];
       let fam = p.r === 2 ? 2 : 0;
       if (fi > 0.15) { fam = 1; a = Math.min(1, a + fi); }
@@ -206,7 +224,16 @@ const Holo = (() => {
       for (let lv = 0; lv < BUCKETS; lv++) {
         const arr = bx[fam * BUCKETS + lv]; if (!arr.length) continue;
         const a = ((lv + 1) / BUCKETS).toFixed(2);
-        g.fillStyle = fam === 0 ? baseCol(a) : fam === 1 ? fireCol(a) : coreCol(a);
+        const colf = fam === 0 ? baseCol : fam === 1 ? fireCol : coreCol;
+        // soft glow pass
+        if (glow) {
+        g.fillStyle = colf((((lv + 1) / BUCKETS) * 0.16).toFixed(3));
+        g.beginPath();
+        for (let k = 0; k < arr.length; k += 3) { const s = arr[k + 2] * 3; g.rect(arr[k] - s / 2, arr[k + 1] - s / 2, s, s); }
+        g.fill();
+        }
+        // bright core
+        g.fillStyle = colf(a);
         g.beginPath();
         for (let k = 0; k < arr.length; k += 3) { const s = arr[k + 2]; g.rect(arr[k] - s / 2, arr[k + 1] - s / 2, s, s); }
         g.fill();
@@ -215,23 +242,23 @@ const Holo = (() => {
 
     // caption
     if (cap) {
-      const fs = Math.round(capH * 0.66);
-      g.font = `900 ${fs}px "Eurostile","Michroma","Orbitron","Arial Black",system-ui,sans-serif`;
+      const fs = Math.round(capH * 0.6);
+      g.font = `${fs}px Michroma, "Arial Black", sans-serif`;
       g.textAlign = 'center'; g.textBaseline = 'middle';
       const ty = H - capH * 0.52, flick = 0.85 + 0.15 * Math.sin(t / 90) * Math.sin(t / 37);
       let tw0 = g.measureText(cap).width;
-      if (tw0 > W * 0.92) { g.font = `900 ${Math.round(fs * W * 0.92 / tw0)}px "Eurostile","Michroma","Orbitron","Arial Black",system-ui,sans-serif`; }
+      if (tw0 > W * 0.92) { g.font = `${Math.round(fs * W * 0.92 / tw0)}px Michroma, "Arial Black", sans-serif`; }
       g.globalCompositeOperation = 'lighter';
       g.shadowColor = `rgba(255,111,174,${0.6 + 0.4 * level})`; g.shadowBlur = fs * (0.35 + 0.5 * level);
       g.fillStyle = `rgba(255,140,195,${(0.75 + 0.25 * level) * flick})`;
       g.fillText(cap, cx, ty);
       g.shadowBlur = 0;
-      g.fillStyle = `rgba(255,235,245,${0.35 * flick})`; g.fillText(cap, cx, ty);
+      g.fillStyle = `rgba(255,235,245,${0.45 * flick})`; g.fillText(cap, cx, ty);
     }
 
     // faint scanline shimmer
     g.globalCompositeOperation = 'source-over';
-    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillStyle = 'rgba(0,0,0,0.12)';
     const step = Math.max(3, Math.round(H / 200)), off = Math.floor((t / 40) % step);
     for (let y = off; y < H; y += step) g.fillRect(0, y, W, 1);
   }
