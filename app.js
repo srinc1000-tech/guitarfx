@@ -372,14 +372,26 @@ async function goFullscreen() { // hides Chrome's bars and Android's status/navi
   } catch {}
   lockLandscape(); // orientation lock is most reliable once fullscreen
 }
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 async function startAudio() {
   if (NATIVE) return startNative();
   goFullscreen();
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome on Android, or Safari on iOS 14.5 or newer.', 7000); return; }
   try {
-    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    let input = null;
+    if (IOS) {
+      // iPhone: open the guitar input FIRST, then start the audio engine at the input's sample rate.
+      // (If the engine starts first, iOS can switch audio modes underneath it and the input arrives silent.)
+      input = await getInput(store.get('gfx.device', '')).catch(() => getInput());
+      const sr = input.getAudioTracks()[0]?.getSettings?.().sampleRate;
+      try { ctx = new AudioContext(sr ? { latencyHint: 'interactive', sampleRate: sr } : { latencyHint: 'interactive' }); }
+      catch { ctx = new AudioContext({ latencyHint: 'interactive' }); }
+    } else {
+      ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    }
     ctx.resume().catch(() => {});
+    ctx.onstatechange = () => { updateAudioStatus(); if (ctx && ctx.state === 'interrupted') ctx.resume().catch(() => {}); };
     await ctx.audioWorklet.addModule(ENGINE_URL);
     node = new AudioWorkletNode(ctx, 'guitar-engine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit' });
     node.port.onmessage = onEngineMessage;
@@ -387,16 +399,44 @@ async function startAudio() {
     Holo.attachAudio(ctx, node);
     send({ type: 'params', params });
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096;
-    connectInput(await getInput(store.get('gfx.device', '')).catch(() => getInput()));
-    await ctx.resume();
+    connectInput(input || await getInput(store.get('gfx.device', '')).catch(() => getInput()));
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') {
+      // iOS sometimes needs one more tap to let sound out
+      toast('Tap anywhere to turn the sound on', 5000);
+      const unlock = () => { ctx && ctx.resume().catch(() => {}); updateAudioStatus(); };
+      document.addEventListener('touchend', unlock, { once: true }); document.addEventListener('click', unlock, { once: true });
+    }
     $('btnPower').classList.add('on');
     $('intro').hidden = true;
-    showLatency(); listDevices(); requestWakeLock();
+    showLatency(); listDevices(); requestWakeLock(); updateAudioStatus();
+    watchSignal();
   } catch (e) {
     console.error(e);
-    toast(e.name === 'NotAllowedError' ? 'Microphone permission was denied.' : 'Could not start audio: ' + e.message, 6000);
+    toast(e.name === 'NotAllowedError' ? 'Microphone permission was denied. On iPhone: Settings › Safari › Microphone › Allow.' : 'Could not start audio: ' + e.message, 7000);
     if (ctx) { ctx.close(); ctx = null; node = null; }
   }
+}
+// what the audio system is actually doing, shown in Settings › Audio input
+let lastInLevel = 0;
+function updateAudioStatus() {
+  const el = $('audioStatus'); if (!el) return;
+  if (!ctx) { el.textContent = 'Audio is off. Tap Power up.'; return; }
+  const tr = stream?.getAudioTracks()[0], st = tr?.getSettings?.() || {};
+  el.textContent = `Engine: ${ctx.state} · ${ctx.sampleRate} Hz · Input: ${tr ? (tr.label || 'microphone') + (tr.muted ? ' (muted by the system)' : '') + (tr.readyState === 'ended' ? ' (ended)' : '') : 'none'}${st.sampleRate ? ' @ ' + st.sampleRate + ' Hz' : ''} · Level: ${lastInLevel > 0.002 ? 'signal' : 'silent'}`;
+}
+// if no guitar signal shows up, say so (instead of silent confusion)
+function watchSignal() {
+  let seen = false; const t0 = performance.now();
+  const iv = setInterval(() => {
+    if (lastInLevel > 0.003) seen = true;
+    updateAudioStatus();
+    if (seen || !ctx) { clearInterval(iv); return; }
+    if (performance.now() - t0 > 6000) {
+      clearInterval(iv);
+      toast(IOS ? 'No guitar signal yet. Check the IN meter while you strum, and see Settings › Audio input for what the phone is using.' : 'No guitar signal yet. Check the cable and the IN meter.', 7000);
+    }
+  }, 500);
 }
 async function toggleAudio() {
   if (!ctx) return startAudio();
@@ -503,6 +543,7 @@ function onEngineMessage(e) {
 }
 function onMeter(m) {
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
+  lastInLevel = Math.max(m.inPeak || 0, lastInLevel * 0.9);
   $('mIn').style.width = toPct(m.inPeak) + '%'; $('mOut').style.width = toPct(m.outPeak) + '%';
   if (m.inPeak > 0.98) { $('clipIn').classList.add('on'); clearTimeout(onMeter._c); onMeter._c = setTimeout(() => $('clipIn').classList.remove('on'), 1500); }
   const root = document.documentElement.style;
@@ -660,7 +701,7 @@ function init() {
   $('selPreset').addEventListener('change', (e) => e.target.value && loadPreset(e.target.value));
   $('btnSavePreset').addEventListener('click', savePreset);
   const openDrawer = (o) => { $('drawer').classList.toggle('open', o); $('scrim').hidden = !o; $('drawer').setAttribute('aria-hidden', String(!o)); };
-  $('btnMenu').addEventListener('click', () => openDrawer(true));
+  $('btnMenu').addEventListener('click', () => { updateAudioStatus(); openDrawer(true); });
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
   $('btnStart').addEventListener('click', () => { Holo.requestMotion(); Holo.primeVideo(); startAudio(); });
