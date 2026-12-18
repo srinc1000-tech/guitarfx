@@ -376,9 +376,10 @@ async function startAudio() {
   if (NATIVE) return startNative();
   goFullscreen();
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome.', 6000); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome on Android, or Safari on iOS 14.5 or newer.', 7000); return; }
   try {
-    ctx = new AudioContext({ latencyHint: 'interactive' });
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    ctx.resume().catch(() => {});
     await ctx.audioWorklet.addModule(ENGINE_URL);
     node = new AudioWorkletNode(ctx, 'guitar-engine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit' });
     node.port.onmessage = onEngineMessage;
@@ -662,7 +663,7 @@ function init() {
   $('btnMenu').addEventListener('click', () => openDrawer(true));
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
-  $('btnStart').addEventListener('click', () => { Holo.primeVideo(); startAudio(); });
+  $('btnStart').addEventListener('click', () => { Holo.requestMotion(); Holo.primeVideo(); startAudio(); });
   document.querySelectorAll('[data-pick-theme]').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.pickTheme)));
   // hologram settings
   Holo.init();

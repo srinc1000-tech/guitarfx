@@ -117,10 +117,13 @@ const Holo = (() => {
   const vid = document.createElement('video');
   vid.muted = true; vid.defaultMuted = true; vid.loop = true; vid.playsInline = true; vid.preload = 'auto';
   vid.setAttribute('muted', ''); vid.setAttribute('playsinline', ''); vid.src = 'crystal.mp4';
+  vid.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
+  if (document.body) document.body.appendChild(vid); else document.addEventListener('DOMContentLoaded', () => document.body.appendChild(vid));
   let vidOK = false; vid.addEventListener('loadeddata', () => { vidOK = true; });
   vid.addEventListener('error', () => { vidOK = false; });
   const glowCv = document.createElement('canvas'); glowCv.width = 200; glowCv.height = 119;
   const glowCx = glowCv.getContext('2d');
+  const CANVAS_FILTER = typeof glowCx.filter === 'string';
   function vidPlay() { try { const p = vid.play(); if (p && p.catch) p.catch(() => {}); } catch {} }
   // call from a tap so mobile browsers allow playback later
   function primeVideo() { try { const p = vid.play(); if (p && p.then) p.then(() => { if (!showing) vid.pause(); }).catch(() => {}); } catch {} }
@@ -135,9 +138,11 @@ const Holo = (() => {
     g.save();
     g.globalCompositeOperation = 'lighter';
     // coloured glow from a small blurred copy
-    try { glowCx.clearRect(0, 0, 200, 119); glowCx.filter = 'blur(7px)'; glowCx.drawImage(vid, 0, 0, 200, 119); glowCx.filter = 'none'; } catch {}
-    g.globalAlpha = alpha * (0.45 + 0.55 * level);
-    g.drawImage(glowCv, x - w * 0.06, y - h * 0.06, w * 1.12, h * 1.12);
+    if (CANVAS_FILTER) {
+      try { glowCx.clearRect(0, 0, 200, 119); glowCx.filter = 'blur(7px)'; glowCx.drawImage(vid, 0, 0, 200, 119); glowCx.filter = 'none'; } catch {}
+      g.globalAlpha = alpha * (0.45 + 0.55 * level);
+      g.drawImage(glowCv, x - w * 0.06, y - h * 0.06, w * 1.12, h * 1.12);
+    }
     g.globalAlpha = alpha;
     g.drawImage(vid, x, y, w, h);
     // louder playing -> the metal catches more light
@@ -377,10 +382,19 @@ const Holo = (() => {
 
   // ------------------------------------------------------------------ face-down detection
   // Android Chrome: accelerationIncludingGravity.z is about +9.8 face up, -9.8 face down.
+  const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ZSIGN = IOS ? -1 : 1;
   let zs = 9.8, downSince = 0, upSince = 0;
+  // iOS 13+: motion sensors need permission, asked from a tap
+  function requestMotion() {
+    try {
+      const D = window.DeviceMotionEvent;
+      if (D && typeof D.requestPermission === 'function') D.requestPermission().catch(() => {});
+    } catch {}
+  }
   function onMotion(e) {
     const g = e.accelerationIncludingGravity; if (!g || g.z == null) return;
-    zs = zs * 0.8 + g.z * 0.2;
+    zs = zs * 0.8 + g.z * ZSIGN * 0.2;
     const now = performance.now();
     if (zs < -7) { upSince = 0; if (!downSince) downSince = now; if (!faceDown && now - downSince > 400) { faceDown = true; update(); } }
     else if (zs > -4) { downSince = 0; if (!upSince) upSince = now; if (faceDown && now - upSince > 300) { faceDown = false; update(); } }
@@ -595,7 +609,7 @@ const Holo = (() => {
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo,
+    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
