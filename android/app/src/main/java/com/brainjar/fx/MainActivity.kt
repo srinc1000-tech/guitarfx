@@ -79,12 +79,12 @@ class MainActivity : Activity() {
         web.post { web.evaluateJavascript("window.onNativePermission && window.onNativePermission($ok)", null) }
     }
 
-    /** Copies a WAV from the cache into Music/Brain Jar FX so it shows up in Files and music apps. */
+    /** Copies a WAV from the cache into Music/Spaux Brain so it shows up in Files and music apps. */
     private fun saveToMusic(tmp: File, name: String): Boolean = try {
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
-            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Brain Jar FX")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Spaux Brain")
         }
         val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
         if (uri != null) {

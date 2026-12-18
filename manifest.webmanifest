@@ -1,6 +1,6 @@
 {
-  "name": "Brain Jar FX",
-  "short_name": "Brain Jar FX",
+  "name": "Spaux Brain",
+  "short_name": "Spaux Brain",
   "description": "Guitar effects lab: amp, pedals, looper, tuner and metronome",
   "start_url": "./",
   "scope": "./",

@@ -1,4 +1,4 @@
-/* Brain Jar FX — hologram mode for a 45° Pepper's-ghost box.
+/* Spaux Brain — hologram mode for a 45° Pepper's-ghost box.
  * Phone face down over the acrylic -> black screen with a rotating, audio-reactive 3D brain.
  * Phone face up -> back to the pedalboard.
  * Everything is drawn on a 2D canvas with a tiny hand-rolled 3D projection (no libraries). */
