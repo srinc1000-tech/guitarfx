@@ -28,7 +28,7 @@ jobs:
       - name: Bundle the web UI into the app
         run: |
           mkdir -p android/app/src/main/assets/www/fonts
-          cp index.html app.js holo.js engine.js style.css icon-192.png bismuth.jpg brain.bin android/app/src/main/assets/www/
+          cp index.html app.js holo.js engine.js style.css icon-192.png bismuth-*.jpg brain.bin android/app/src/main/assets/www/
           cp fonts/* android/app/src/main/assets/www/fonts/
 
       - name: Build APK
