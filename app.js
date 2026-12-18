@@ -285,7 +285,7 @@ function buildBoard() {
     const fs = el('button', 'fs'); fs.setAttribute('aria-label', (m.fsLabel || m.name) + ' on/off');
     const lab = el('div', 'fslab', m.fsLabel || 'Engage'); m.$.fs = lab;
     const apply = (v) => p.classList.toggle('on', !!v);
-    fs.addEventListener('click', () => { const v = !params[m.toggle]; setParam(m.toggle, v); apply(v); if (navigator.vibrate) navigator.vibrate(12); });
+    fs.addEventListener('click', () => { if (PRO_TOGGLES[m.id] && needPro()) return; const v = !params[m.toggle]; setParam(m.toggle, v); apply(v); if (navigator.vibrate) navigator.vibrate(12); });
     bound.push({ k: m.toggle, apply });
     if (isAmp) {
       const f = el('div', 'ampfoot'); f.append(fs, lab);
@@ -300,6 +300,13 @@ function buildBoard() {
       p.appendChild(f);
     }
     else { p.append(fs, lab); }
+    if (PRO_TOGGLES[m.id]) {
+      p.classList.add('propedal');
+      const lc = el('button', 'lockcover', '<b><svg viewBox="0 0 12 14" width="10" height="12"><rect x="1" y="6" width="10" height="8" rx="1.5" fill="currentColor"/><path d="M3.5 6V4a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>PRO</b>');
+      lc.setAttribute('aria-label', 'Pro pedal: unlock Pro');
+      lc.addEventListener('click', () => openUpgrade(`${m.$.name.textContent} is a Pro pedal`));
+      p.appendChild(lc);
+    }
     board.appendChild(p);
   }
 }
@@ -333,7 +340,7 @@ function fillPresetSelect(selected) {
   const sel = $('selPreset'); sel.innerHTML = '';
   const add = (group, names, prefix) => {
     const g = document.createElement('optgroup'); g.label = group;
-    for (const n of names) { const o = document.createElement('option'); o.value = prefix + n; o.textContent = n; g.appendChild(o); }
+    for (const n of names) { const o = document.createElement('option'); o.value = prefix + n; o.textContent = (prefix === 'f:' && !isPro() && needsPro(FACTORY[n]) ? '🔒 ' : '') + n; g.appendChild(o); }
     sel.appendChild(g);
   };
   sel.appendChild(Object.assign(document.createElement('option'), { value: '', textContent: '— Current sound —' }));
@@ -343,18 +350,23 @@ function fillPresetSelect(selected) {
 }
 function loadPreset(key) {
   let t;
-  if (key.startsWith('f:')) t = toneOf({ ...DEFAULTS, ...FACTORY[key.slice(2)] });
+  if (key.startsWith('f:')) {
+    if (!isPro() && needsPro(FACTORY[key.slice(2)])) { $('selPreset').value = store.get('gfx.lastPreset', '') || ''; openUpgrade(`The “${key.slice(2)}” preset uses Pro pedals`); return; }
+    t = toneOf({ ...DEFAULTS, ...FACTORY[key.slice(2)] });
+  }
   else if (key.startsWith('u:')) t = toneOf(userPresets[key.slice(2)]);
   if (!t) return;
   Object.assign(params, t);
   send({ type: 'params', params: t });
   store.set('gfx.params', params); store.set('gfx.lastPreset', key);
   refreshUI();
+  if (enforceFree()) toast('Pro pedals in this preset were switched off (free version)', 3500);
 }
 function savePreset() {
   const cur = $('selPreset').value;
   const name = prompt('Preset name', cur.startsWith('u:') ? cur.slice(2) : '');
   if (!name) return;
+  if (!isPro() && !(name.trim().slice(0, 40) in userPresets) && Object.keys(userPresets).length >= FREE_PRESETS) { openUpgrade(`The free version keeps ${FREE_PRESETS} of your own presets`); return; }
   userPresets[name.trim().slice(0, 40)] = toneOf(params);
   store.set('gfx.presets', userPresets);
   fillPresetSelect('u:' + name.trim().slice(0, 40)); toast('Preset saved');
@@ -370,6 +382,7 @@ function exportPresets() {
   download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'guitarfx-presets.json');
 }
 async function importPresets(file) {
+  if (needPro('Importing presets is part of Pro')) return;
   try {
     const data = JSON.parse(await file.text());
     const incoming = data.presets || {};
@@ -377,6 +390,65 @@ async function importPresets(file) {
     for (const [name, p] of Object.entries(incoming)) { if (p && typeof p === 'object') { userPresets[String(name).slice(0, 40)] = toneOf(p); n++; } }
     store.set('gfx.presets', userPresets); fillPresetSelect(''); toast(`Imported ${n} preset${n === 1 ? '' : 's'}`);
   } catch { toast('That file is not a GuitarFX preset file'); }
+}
+
+
+// ------------------------------------------------------------------ Lobotone Pro (one-time unlock)
+// Free: The Jar, Overdrive, Reverb, Amp + cab, tuner, metronome, looper (30 s loops), hologram, 3 own presets.
+// Pro: flanger, chorus, delay, wah, Digital Bismuth Fuzz theme, unlimited loops and presets, recording, WAV export.
+const PRO_TOGGLES = { flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn' };
+const FREE_LOOP_SECONDS = 30, FREE_PRESETS = 3;
+const HAS_BILLING = !!(window.NativeAudio && NativeAudio.proState);
+let proState = HAS_BILLING ? String(NativeAudio.proState()) : 'unavailable'; // pro | free | pending | unavailable
+const isPro = () => proState === 'pro' || store.get('gfx.devPro', false) === true;
+const needsPro = (t) => Object.values(PRO_TOGGLES).some((k) => t[k]);
+function enforceFree() {
+  document.body.classList.toggle('pro', isPro());
+  if (isPro()) return false;
+  const off = {};
+  for (const k of Object.values(PRO_TOGGLES)) if (params[k]) off[k] = false;
+  if (!Object.keys(off).length) return false;
+  Object.assign(params, off); send({ type: 'params', params: off }); store.set('gfx.params', params); refreshUI();
+  return true;
+}
+/** true = blocked (and the upgrade sheet is shown); false = go ahead */
+function needPro(why) { if (isPro()) return false; openUpgrade(why); return true; }
+function proPrice() { try { return HAS_BILLING ? String(NativeAudio.proPrice() || '') : ''; } catch { return ''; } }
+function updateProUI() {
+  const pro = isPro();
+  document.body.classList.toggle('pro', pro);
+  const price = proPrice();
+  const buy = $('btnBuy');
+  if (HAS_BILLING) {
+    buy.disabled = proState === 'pending';
+    buy.textContent = proState === 'pending' ? 'Payment pending…' : 'Unlock Pro' + (price ? ' · ' + price : '');
+  } else { buy.disabled = true; buy.textContent = 'Get Pro in the Android app'; }
+  $('btnRestore').hidden = !HAS_BILLING;
+  $('proStatus').textContent = pro ? (proState === 'pro' ? 'Pro is unlocked. Thank you!' : 'Pro is unlocked on this device (developer unlock).')
+    : proState === 'pending' ? 'Your payment is pending. Pro unlocks as soon as it goes through.'
+    : 'Free version. Pro adds four pedals, the Digital Bismuth Fuzz theme, unlimited loops and presets, and recording.';
+  $('btnProDrawer').hidden = pro;
+  fillPresetSelect($('selPreset').value);
+}
+function openUpgrade(why) {
+  $('upWhy').textContent = why || 'Unlock everything in Lobotone';
+  updateProUI(); $('upgrade').hidden = false;
+}
+function closeUpgrade() { $('upgrade').hidden = true; }
+window.onProChanged = (state) => {
+  const was = isPro(); proState = String(state);
+  updateProUI(); enforceFree();
+  if (!was && isPro()) { closeUpgrade(); toast('Lobotone Pro unlocked. Enjoy!', 3500); }
+  else if (proState === 'pending') toast('Payment pending. Pro unlocks when it goes through.', 4000);
+};
+let verTaps = 0, verT = 0;
+function versionTap() { // 7 quick taps on the version line = developer unlock on this device
+  const now = performance.now(); verTaps = now - verT < 800 ? verTaps + 1 : 1; verT = now;
+  if (verTaps < 7) return;
+  verTaps = 0;
+  const on = !store.get('gfx.devPro', false); store.set('gfx.devPro', on);
+  toast(on ? 'Developer unlock: Pro is on for this device' : 'Developer unlock off', 3000);
+  updateProUI(); enforceFree(); if (!isPro() && theme === 'bismuth') applyTheme('brain');
 }
 
 // ------------------------------------------------------------------ files
@@ -613,8 +685,14 @@ function onMeter(m) {
 // ------------------------------------------------------------------ looper UI
 const LOOP_LABEL = { empty: THEMES[theme].loop, rec: 'Recording', play: 'Looping', odub: 'Overdub', stop: 'Paused' };
 const MAIN_LABEL = { empty: 'REC', rec: 'PLAY', play: 'DUB', odub: 'PLAY', stop: 'PLAY' };
+let loopCapHit = false;
 function updateLooper(l) {
   loopInfo = l;
+  if (l.state !== 'rec') loopCapHit = false;
+  else if (!loopCapHit && !isPro() && ctx && l.recLen / (ctx.sampleRate || 48000) >= FREE_LOOP_SECONDS) {
+    loopCapHit = true; send({ type: 'loop', cmd: 'main' });
+    toast(`Free loops are up to ${FREE_LOOP_SECONDS} seconds. Pro has no limit.`, 4000);
+  }
   const el = $('looper');
   el.className = 'looper ' + l.state;
   let label = LOOP_LABEL[l.state];
@@ -669,6 +747,7 @@ function toggleTake() {
   if (!ctx) { toast('Power up first (top-right button)'); return; }
   const btn = $('btnRec');
   if (!btn.classList.contains('on')) {
+    if (needPro('Recording takes is part of Pro')) return;
     recChunks = []; recStart = performance.now();
     send({ type: 'record', on: true }); btn.classList.add('on');
     recTimer = setInterval(() => (btn.title = ((performance.now() - recStart) / 1000).toFixed(0) + ' s'), 500);
@@ -762,7 +841,15 @@ function init() {
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
   $('btnStart').addEventListener('click', () => { Holo.requestMotion(); Holo.primeVideo(); startAudio(); });
-  document.querySelectorAll('[data-pick-theme]').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.pickTheme)));
+  document.querySelectorAll('[data-pick-theme]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.pickTheme === 'bismuth' && needPro('The Digital Bismuth Fuzz theme is part of Pro')) return; applyTheme(b.dataset.pickTheme); }));
+  $('btnBuy').addEventListener('click', () => { if (HAS_BILLING) { const r = String(NativeAudio.buyPro()); if (r !== 'started') toast('Google Play is not available right now. Try again in a moment.', 4000); } });
+  $('btnRestore').addEventListener('click', () => { if (HAS_BILLING) { NativeAudio.restorePro(); toast('Checking Google Play for your purchase…', 2500); } });
+  $('upClose').addEventListener('click', closeUpgrade);
+  $('btnProDrawer').addEventListener('click', () => openUpgrade());
+  $('verLine').addEventListener('click', versionTap);
+  $('verLine').textContent = 'Lobotone ' + (window.NativeAudio && NativeAudio.version ? 'v' + NativeAudio.version() : 'web version');
+  if (!isPro() && theme === 'bismuth') theme = 'brain';
+  updateProUI(); enforceFree();
   // hologram settings
   Holo.init();
   const hs = Holo.S, pctTxt = (v) => Math.round(v * 100) + '%';
@@ -802,7 +889,7 @@ function init() {
   $('lUndo').addEventListener('click', () => loopCmd('undo'));
   $('lRedo').addEventListener('click', () => loopCmd('redo'));
   $('lClear').addEventListener('click', () => loopCmd('clear'));
-  $('lExport').addEventListener('click', () => (ctx ? send({ type: 'exportLoop' }) : toast('Power up first (top-right button)')));
+  $('lExport').addEventListener('click', () => { if (needPro('Saving loops as WAV files is part of Pro')) return; ctx ? send({ type: 'exportLoop' }) : toast('Power up first (top-right button)'); });
   updateLooper(loopInfo);
   if (!STANDALONE && !window.NativeAudio && 'serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;

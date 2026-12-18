@@ -32,6 +32,7 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private var wantAudio = false
+    private lateinit var billing: Billing
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +51,9 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
+        }
+        billing = Billing(this) { state ->
+            web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }
         }
         web.addJavascriptInterface(Bridge(), "NativeAudio")
         setContentView(web)
@@ -71,7 +75,10 @@ class MainActivity : Activity() {
 
     // stop audio when the app leaves the screen, resume when it comes back
     override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop() }
-    override fun onStart() { super.onStart(); if (wantAudio) NativeEngine.start() }
+    override fun onStart() {
+        super.onStart(); if (wantAudio) NativeEngine.start()
+        if (::billing.isInitialized) billing.refresh() // a pending payment may have gone through
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -97,6 +104,14 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun isNative() = true
+        @JavascriptInterface fun version(): String =
+            try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
+        // ---- Lobotone Pro (Google Play one-time purchase)
+        @JavascriptInterface fun proState(): String = billing.state
+        @JavascriptInterface fun proPrice(): String = billing.price
+        @JavascriptInterface fun buyPro(): String = billing.buy()
+        @JavascriptInterface fun restorePro() = billing.refresh()
 
         /** "ok", "permission" (asked; page gets onNativePermission), or "error" */
         @JavascriptInterface fun start(): String {

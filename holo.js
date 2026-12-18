@@ -5,7 +5,7 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Lobotone', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)

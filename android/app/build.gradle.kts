@@ -7,14 +7,14 @@ val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull(
 
 android {
     namespace = "com.brainjar.fx"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.brainjar.fx"
+        applicationId = "com.lobotone.app"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 36
         versionCode = buildNumber
-        versionName = "0.1.$buildNumber"
+        versionName = "0.2.$buildNumber"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared") } }
     }
@@ -48,4 +48,5 @@ dependencies {
     implementation("com.google.oboe:oboe:1.9.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("com.android.billingclient:billing:8.3.0")
 }

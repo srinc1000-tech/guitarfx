@@ -7,6 +7,7 @@ const fs = require('fs');
   const c = await b.newContext({ ...devices['iPhone 8 landscape'] });
   const p = await c.newPage();
   const errs = []; p.on('pageerror', (e) => errs.push('pageerror: ' + e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+  await p.addInitScript(() => localStorage.setItem('gfx.devPro', 'true')); // test the Pro theme too
   await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1500);
   const feat = await p.evaluate(() => ({
     ua: navigator.userAgent, worklet: !!window.AudioWorkletNode, gum: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),

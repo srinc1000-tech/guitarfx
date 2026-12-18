@@ -89,11 +89,16 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" aria-hidden="true">
   <div class="dhead"><h2>Lab settings</h2><button id="drawerClose" class="tb icon" aria-label="Close">✕</button></div>
+  <section class="prosec">
+    <h3>Lobotone Pro</h3>
+    <p class="dim small" id="proStatus"></p>
+    <button id="btnProDrawer" class="probtn">See what Pro adds</button>
+  </section>
   <section>
     <h3>Theme</h3>
     <div class="row themerow">
       <button data-pick-theme="brain">Spaux Brain</button>
-      <button data-pick-theme="bismuth">Digital Bismuth Fuzz</button>
+      <button data-pick-theme="bismuth">Digital Bismuth Fuzz <span class="probadge inline">PRO</span></button>
     </div>
   </section>
   <section>
@@ -146,8 +151,27 @@
     <h3>About</h3>
     <p class="dim small">Bismuth crystal animation: made by the app's creator with Google Gemini.<br>Hologram brain: shape from the MNI ICBM152 average brain. Copyright (C) 1993&ndash;2009 Louis Collins, McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University. Permission to use, copy, modify, and distribute this software and its documentation for any purpose and without fee is hereby granted, provided that the above copyright notice appear in all copies.<br>Michroma font: SIL Open Font License.</p>
   </section>
+  <section class="dim small"><span id="verLine" class="verline">Lobotone</span></section>
   <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
 </aside>
+
+<!-- Pro upgrade sheet -->
+<div class="overlay upgrade" id="upgrade" hidden>
+  <div class="upbox">
+    <button id="upClose" class="tb icon upclose" aria-label="Close">✕</button>
+    <div class="appname">Lobo<b>tone</b> <span class="protag">PRO</span></div>
+    <p class="upwhy" id="upWhy"></p>
+    <ul class="upfeat">
+      <li><b>4 more pedals</b><span>Mind Warp flanger · Twin Minds chorus · Echo Memory delay · Cerebral Wah</span></li>
+      <li><b>Digital Bismuth Fuzz</b><span>the crystal theme and its crystal hologram</span></li>
+      <li><b>No limits</b><span>loops of any length · unlimited presets · import presets</span></li>
+      <li><b>Record</b><span>save takes and loops as WAV files</span></li>
+    </ul>
+    <button id="btnBuy" class="startbtn">Unlock Pro</button>
+    <p class="dim small">One-time purchase. No subscription, no ads.</p>
+    <button id="btnRestore" class="linkbtn">Restore purchase</button>
+  </div>
+</div>
 
 <!-- first-run overlay -->
 <div class="overlay" id="intro">
@@ -156,7 +180,7 @@
     <div class="pickhead">Choose your rig</div>
     <div class="themes">
       <button class="themecard tc-brain" data-pick-theme="brain"><svg class="ico-brain" viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><span class="tname">Spaux <b>Brain</b></span><span class="tdesc">Mad-science lab · brain hologram</span></button>
-      <button class="themecard tc-bis" data-pick-theme="bismuth"><svg class="ico-bis" viewBox="0 0 44 56" aria-hidden="true"><path d="M22 8 40 18 22 28 4 18Z" fill="#f2d08c"/><path d="M4 18 22 28V50L4 40Z" fill="#9a6cff"/><path d="M40 18 22 28V50L40 40Z" fill="#4fb6ff"/><path d="M22 12 33 18 22 24 11 18Z" fill="#c792ff"/><path d="M22 15 28 18 22 21 16 18Z" fill="#ffe2a0"/><path d="M8 23 18 28.5V43L8 37.5Z" fill="#6f8dff"/><path d="M36 23 26 28.5V43L36 37.5Z" fill="#47e0d0"/></svg><span class="tname">Digital Bismuth <b>Fuzz</b></span><span class="tdesc">Iridescent crystal · crystal hologram</span></button>
+      <button class="themecard tc-bis" data-pick-theme="bismuth"><svg class="ico-bis" viewBox="0 0 44 56" aria-hidden="true"><path d="M22 8 40 18 22 28 4 18Z" fill="#f2d08c"/><path d="M4 18 22 28V50L4 40Z" fill="#9a6cff"/><path d="M40 18 22 28V50L40 40Z" fill="#4fb6ff"/><path d="M22 12 33 18 22 24 11 18Z" fill="#c792ff"/><path d="M22 15 28 18 22 21 16 18Z" fill="#ffe2a0"/><path d="M8 23 18 28.5V43L8 37.5Z" fill="#6f8dff"/><path d="M36 23 26 28.5V43L36 37.5Z" fill="#47e0d0"/></svg><span class="probadge">PRO</span><span class="tname">Digital Bismuth <b>Fuzz</b></span><span class="tdesc">Iridescent crystal · crystal hologram</span></button>
     </div>
     <p><b>Plug in wired headphones first.</b> The phone speaker will feed back into the guitar input.</p>
     <p class="dim">Guitar goes into the mic side of the 3.5&nbsp;mm jack (TRRS splitter or your buffer box).</p>
