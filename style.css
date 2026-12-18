@@ -514,3 +514,15 @@ body[data-theme="bismuth"] .overlay { background: radial-gradient(ellipse at cen
 body[data-theme="bismuth"] .drawer h2 { color: var(--gold); }
 body[data-theme="bismuth"] .startbtn { background: linear-gradient(135deg, #f3d08c, #c792ff 55%, #5a8cff); color: #140c22; border-color: #000; }
 body[data-theme="bismuth"] .pedal.output { width: 150px; }
+/* narrow landscape phones (iPhone 8 / SE: 667 px wide): keep every top-bar button on screen */
+@media (max-width: 780px) {
+  .top { gap: 5px; padding: 5px 6px; }
+  .brand .bname { display: none; }
+  .meters { min-width: 46px; max-width: 96px; }
+  .meter span { display: none; }
+  #selPreset { max-width: 118px; font-size: 11px; padding: 6px 4px; }
+  .tb { padding: 6px 7px; font-size: 10px; }
+  .tunebtn span { display: none; }
+  .tb.icon { width: 34px; height: 34px; }
+  .power { width: 36px; height: 36px; }
+}
