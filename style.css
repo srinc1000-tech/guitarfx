@@ -526,3 +526,37 @@ body[data-theme="bismuth"] .pedal.output { width: 150px; }
   .tb.icon { width: 34px; height: 34px; }
   .power { width: 36px; height: 36px; }
 }
+
+/* ---------------- flanger + wah + amp-with-output (Spaux Brain look) ---------------- */
+.knobs.k4 { grid-template-columns: repeat(4, 1fr); }
+.pedal.flanger { --c1: #17a69c; --c2: #0b2f46; --kc: #b7fff2; --led: #7ffff0; --ink: #eafffb;
+  background-image: repeating-radial-gradient(circle at 50% 42%, rgba(255,255,255,0.07) 0 3px, transparent 3px 10px), linear-gradient(165deg, var(--c1), var(--c2)); }
+.pedal.wah { width: 236px; --wah: 0.5; --c1: #d23a6e; --c2: #5d0f2c; --kc: #ffd3e3; --led: #ff8fc0; --ink: #fff0f6; }
+.pedal.wah .knobs { flex: 0; margin-top: 2px; }
+.treadle { width: 100%; max-width: 196px; margin: 2px 0 0; touch-action: none; cursor: ns-resize; user-select: none; }
+.treadle svg { width: 100%; height: auto; display: block; overflow: visible; }
+.treadle .tbase { fill: #15181c; stroke: #000; stroke-width: 1.5; }
+.treadle .rocker { transform-box: view-box; transform-origin: 80px 50px; transform: rotate(calc((var(--wah, 0.5) - 0.5) * 16deg)); transition: transform 45ms linear; }
+.treadle .tplate { fill: #1d2125; stroke: #000; stroke-width: 1.5; }
+.treadle .tgrip rect { fill: #333a40; }
+.treadle .thinge { fill: #9aa4aa; stroke: #000; }
+.pedal.wah.on .treadle .tplate { stroke: var(--led); filter: drop-shadow(0 0 4px var(--led)); }
+.treadle .tlab { font-family: var(--mono); font-size: 8px; letter-spacing: 1px; text-transform: uppercase; color: var(--ink); opacity: 0.6; text-align: center; margin-top: -2px; }
+.pedal.amp { width: 372px; }
+.chan.two { align-items: center; }
+.chan .chlab { font-family: var(--mono); font-size: 8.5px; font-weight: 800; letter-spacing: 1px; color: var(--ink); opacity: 0.7; padding: 0 1px 0 5px; flex: none; }
+.pedal.amp .chan button { padding: 5px 1px; font-size: 9px; }
+.pedal.amp .ampfoot { gap: 8px; }
+.pedal.amp .ampfoot .fs { width: 46px; height: 46px; }
+.pedal.amp.live .fs2 { box-shadow: 0 0 10px var(--amber), 0 4px 6px rgba(0,0,0,0.55), inset 0 -2px 3px rgba(0,0,0,0.3); }
+
+/* Digital Bismuth Fuzz versions */
+body[data-theme="bismuth"] .pedal.flanger { --iri2: linear-gradient(140deg, #47e0d0, #5a8cff 45%, #a77cff 85%); --kc: #e6fffb; --led: #9ff;
+  background-image: linear-gradient(165deg, rgba(10,6,20,0.2), rgba(10,6,20,0.68)), var(--iri2); }
+body[data-theme="bismuth"] .pedal.wah { --iri2: linear-gradient(140deg, #ff8fd4, #f3d08c 55%, #b98a46); --kc: #fff3d1; --led: var(--gold); }
+body[data-theme="bismuth"] .treadle .tbase { fill: #120d1e; stroke: #f3d08c; }
+body[data-theme="bismuth"] .treadle .tplate { fill: #2a2140; stroke: #f3d08c; }
+body[data-theme="bismuth"] .treadle .tgrip rect { fill: #a77cff; }
+body[data-theme="bismuth"] .treadle .thinge { fill: #f3d08c; }
+body[data-theme="bismuth"] .pedal.amp.live .fs2 { box-shadow: 0 0 12px rgba(199,146,255,0.7), 0 4px 6px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(255,255,255,0.35), inset 0 0 0 6px rgba(122,90,42,0.6), inset 0 0 0 9px rgba(255,236,190,0.5); }
+body[data-theme="bismuth"] .chan .chlab { color: var(--gold); }

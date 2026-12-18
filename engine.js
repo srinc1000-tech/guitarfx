@@ -6,8 +6,8 @@
  * Porting notes are marked "C++:".
  *
  * Signal chain (mono):
- *   input gain -> noise gate -> drive pedal -> amp (2 ADAA tube stages + tone stack)
- *   -> cabinet sim -> chorus -> delay -> reverb -> master
+ *   input gain -> noise gate -> wah -> drive pedal -> amp (2 ADAA tube stages + tone stack)
+ *   -> cabinet sim -> flanger -> chorus -> delay -> reverb -> master
  *   -> looper (records post-FX, plays back mixed in) -> recorder tap -> + metronome -> safety limiter
  */
 
@@ -126,9 +126,11 @@ class Reverb {
 const DEFAULTS = {
   inputGain: 0,            // dB  -12..+24
   gateOn: true, gateThresh: -58,          // dB
+  wahOn: false, wahMode: 0, wahPos: 0.5, wahSens: 0.6, wahRate: 0.35, wahQ: 0.5,   // mode 0 = auto (envelope), 1 = sweep (LFO), 2 = foot (manual)
   driveOn: false, drive: 0.5, driveTone: 0.5, driveLevel: 0.5,
   ampOn: true, ampModel: 1, ampGain: 0.5, bass: 0, mid: 0, treble: 0, presence: 0, ampVolume: 0.6,
   cabOn: true, cabType: 1,                // 0 = 1x12 combo, 1 = 4x12 closed back
+  flangerOn: false, flRate: 0.25, flDepth: 0.7, flRegen: 0.5, flMix: 0.7,
   chorusOn: false, chorusRate: 0.8, chorusDepth: 0.5, chorusMix: 0.5,
   delayOn: false, delayTime: 380, delaySync: 0, delayFeedback: 0.35, delayTone: 0.5, delayMix: 0.3,
   reverbOn: true, reverbSize: 0.5, reverbDamp: 0.5, reverbMix: 0.18,
@@ -154,12 +156,19 @@ class GuitarEngineCore {
     this.sIn = 1; this.sPre = 1; this.sStage2 = 1; this.sAmpVol = 1; this.sMaster = 1; this.sLoopLvl = 1;
     this.smooth = coef(0.02, fs);
     // bypass crossfades (0 = bypassed, 1 = on)
-    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1 };
+    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0 };
     this.wCoef = coef(0.015, fs);
 
     // gate
     this.gEnv = 0; this.gGain = 1; this.gOpen = false;
     this.gRel = coef(0.08, fs); this.gEnvRel = coef(0.05, fs); this.gAtk = coef(0.001, fs);
+
+    // wah (state-variable band-pass, Simper/Zavalishin TPT form)
+    this.wahIc1 = 0; this.wahIc2 = 0; this.wahEnv = 0; this.wahPhase = 0; this.wahU = 0.5;
+    this.wahAtk = coef(0.004, fs); this.wahRel = coef(0.15, fs); this.wahSm = coef(0.008, fs);
+
+    // flanger
+    this.flLine = new DelayLine(Math.ceil(0.012 * fs)); this.flPhase = 0;
 
     // drive pedal
     this.drHp = new Biquad(); this.drMid = new Biquad(); this.drLp = new Biquad(); this.drStage = new TubeStage(0.05);
@@ -241,6 +250,15 @@ class GuitarEngineCore {
       c[2].set('peaking', fs, 110, 1.6, 5); c[3].set('peaking', fs, 400, 1.0, -3);
       c[4].set('peaking', fs, 2600, 1.4, 4); c[5].set('lowpass', fs, 4600, 0.9); c[6].set('lowpass', fs, 5200, 0.6);
     }
+
+    // wah: LFO 0.1..6 Hz, resonance Q 1.5..9.5, auto-wah sensitivity
+    this.wahInc = TWO_PI * (0.1 + 5.9 * p.wahRate * p.wahRate) / fs;
+    this.wahK = 1 / (1.5 + 8 * p.wahQ);
+    this.wahSensMul = 2 + 40 * p.wahSens * p.wahSens;
+
+    // flanger: LFO 0.05..5 Hz, regeneration up to 0.9
+    this.flInc = TWO_PI * (0.05 + 4.95 * p.flRate * p.flRate) / fs;
+    this.flFb = 0.9 * p.flRegen;
 
     // chorus
     this.chInc = TWO_PI * (0.1 + 4.9 * p.chorusRate * p.chorusRate) / fs;
@@ -365,6 +383,7 @@ class GuitarEngineCore {
     const tgt = {
       gate: p.gateOn ? 1 : 0, drive: p.driveOn ? 1 : 0, amp: p.ampOn ? 1 : 0, cab: p.cabOn ? 1 : 0,
       chorus: p.chorusOn ? 1 : 0, delay: p.delayOn ? 1 : 0, reverb: p.reverbOn ? 1 : 0, monitor: p.monitor ? 1 : 0,
+      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0,
     };
     const out0 = outputs[0];
     for (let i = 0; i < n; i++) {
@@ -387,6 +406,25 @@ class GuitarEngineCore {
       else if (this.gOpen && this.gEnv < this.gThr * 0.5) this.gOpen = false;
       this.gGain += ((this.gOpen ? 1 : 0) - this.gGain) * (this.gOpen ? this.gAtk : this.gRel);
       x *= 1 - W.gate + W.gate * this.gGain;
+
+      // --- wah: resonant band-pass swept 380 Hz .. 2.4 kHz by the playing (auto), an LFO (sweep) or the treadle (foot)
+      const aw = Math.abs(x);
+      this.wahEnv += (aw - this.wahEnv) * (aw > this.wahEnv ? this.wahAtk : this.wahRel);
+      if (W.wah > 1e-4) {
+        const mode = p.wahMode | 0;
+        let u;
+        if (mode === 0) u = Math.min(1, this.wahEnv * this.wahSensMul);
+        else if (mode === 1) { this.wahPhase += this.wahInc; if (this.wahPhase > TWO_PI) this.wahPhase -= TWO_PI; u = 0.5 - 0.5 * Math.cos(this.wahPhase); }
+        else u = clamp(p.wahPos, 0, 1);
+        this.wahU += (u - this.wahU) * this.wahSm;
+        const fc = 380 * Math.pow(6.315789, this.wahU);
+        const g = Math.tan(Math.PI * fc / this.fs), k = this.wahK;
+        const a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        const v3 = x - this.wahIc2, v1 = a1 * this.wahIc1 + a2 * v3, v2 = this.wahIc2 + a2 * this.wahIc1 + a3 * v3;
+        this.wahIc1 = 2 * v1 - this.wahIc1; this.wahIc2 = 2 * v2 - this.wahIc2;
+        const y = v1 * k * 3.2 + v2 * 0.35;
+        x += (y - x) * W.wah;
+      }
 
       // --- drive pedal
       if (W.drive > 1e-4) {
@@ -412,6 +450,16 @@ class GuitarEngineCore {
         let y = x; for (let k = 0; k < 7; k++) y = this.cab[k].process(y);
         y *= 1.2;
         x += (y - x) * W.cab;
+      }
+
+      // --- flanger: short swept delay (0.25..5 ms) with regeneration, mixed with the dry signal
+      this.flPhase += this.flInc; if (this.flPhase > TWO_PI) this.flPhase -= TWO_PI;
+      const flMs = 0.25 + (0.15 + 4.6 * p.flDepth) * 0.5 * (1 - Math.cos(this.flPhase));
+      const flWet = this.flLine.read(flMs * this.fs / 1000);
+      this.flLine.write(x + flWet * this.flFb * W.flanger);
+      if (W.flanger > 1e-4) {
+        const m = p.flMix * W.flanger;
+        x = x * (1 - 0.5 * m) + flWet * 0.5 * m * (1 - 0.35 * this.flFb);
       }
 
       // --- chorus
@@ -500,7 +548,7 @@ class GuitarEngineCore {
     if (this.meterCount >= this.meterEvery) {
       this.meterCount = 0;
       this.post({
-        type: 'meter', inPeak: this.inPeak, outPeak: this.outPeak, gate: this.gGain, beat: this.beat,
+        type: 'meter', inPeak: this.inPeak, outPeak: this.outPeak, gate: this.gGain, beat: this.beat, wah: this.wahU,
         loop: { state: this.lState, pos: this.lPos, len: this.lLen, recLen: this.recLen, layers: this.layers.length,
                 redo: this.redo.length, bars: this.loopBars, target: this.targetLen },
       });

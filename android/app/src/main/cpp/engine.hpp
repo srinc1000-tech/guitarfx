@@ -15,6 +15,7 @@
 namespace gfx {
 
 static constexpr double TWO_PI = 6.283185307179586;
+static constexpr double PI = 3.141592653589793;
 inline double dbToLin(double d) { return std::pow(10.0, d / 20.0); }
 inline double clampd(double x, double a, double b) { return x < a ? a : (x > b ? b : x); }
 inline double coefFor(double sec, double fs) { return 1.0 - std::exp(-1.0 / (std::max(sec, 1e-5) * fs)); }
@@ -129,9 +130,11 @@ struct Reverb {
 // ---------------------------------------------------------------- parameters (same keys/defaults as engine.js)
 #define GFX_PARAMS(X) \
   X(inputGain, 0) X(gateOn, 1) X(gateThresh, -58) \
+  X(wahOn, 0) X(wahMode, 0) X(wahPos, 0.5) X(wahSens, 0.6) X(wahRate, 0.35) X(wahQ, 0.5) \
   X(driveOn, 0) X(drive, 0.5) X(driveTone, 0.5) X(driveLevel, 0.5) \
   X(ampOn, 1) X(ampModel, 1) X(ampGain, 0.5) X(bass, 0) X(mid, 0) X(treble, 0) X(presence, 0) X(ampVolume, 0.6) \
   X(cabOn, 1) X(cabType, 1) \
+  X(flangerOn, 0) X(flRate, 0.25) X(flDepth, 0.7) X(flRegen, 0.5) X(flMix, 0.7) \
   X(chorusOn, 0) X(chorusRate, 0.8) X(chorusDepth, 0.5) X(chorusMix, 0.5) \
   X(delayOn, 0) X(delayTime, 380) X(delaySync, 0) X(delayFeedback, 0.35) X(delayTone, 0.5) X(delayMix, 0.3) \
   X(reverbOn, 1) X(reverbSize, 0.5) X(reverbDamp, 0.5) X(reverbMix, 0.18) \
@@ -192,7 +195,7 @@ struct SpscRing {
 };
 
 struct Meters {
-  float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0;
+  float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0, wah = 0.5f;
   int beat = 0, loopState = 0, pos = 0, len = 0, recLen = 0, layers = 0, redo = 0, bars = 0, target = 0, recording = 0;
 };
 
@@ -203,10 +206,11 @@ class Engine {
   static constexpr double MAX_LOOP_SEC = 45.0;
 
   explicit Engine(double fs)
-      : fs(fs), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
+      : fs(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
     for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
     smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
     gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
+    wahAtk = coefFor(0.004, fs); wahRel = coefFor(0.15, fs); wahSm = coefFor(0.008, fs);
     dlCur = 0.38 * fs; dlGlide = coefFor(0.12, fs);
     clickDecay = std::exp(-1.0 / (0.025 * fs));
     maxLoop = (int)std::floor(MAX_LOOP_SEC * fs);
@@ -275,14 +279,16 @@ class Engine {
     int c; while (cmds.pop(c)) handleCommand(c);
 
     const double sm = smooth, wc = wCoef;
-    const double tgt[8] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
-                            p[P_chorusOn] ? 1.0 : 0.0, p[P_delayOn] ? 1.0 : 0.0, p[P_reverbOn] ? 1.0 : 0.0, p[P_monitor] ? 1.0 : 0.0 };
+    const double tgt[10] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
+                             p[P_chorusOn] ? 1.0 : 0.0, p[P_delayOn] ? 1.0 : 0.0, p[P_reverbOn] ? 1.0 : 0.0, p[P_monitor] ? 1.0 : 0.0,
+                             p[P_wahOn] ? 1.0 : 0.0, p[P_flangerOn] ? 1.0 : 0.0 };
     double& Wgate = W[0]; double& Wdrive = W[1]; double& Wamp = W[2]; double& Wcab = W[3];
     double& Wchorus = W[4]; double& Wdelay = W[5]; double& Wreverb = W[6]; double& Wmon = W[7];
+    double& Wwah = W[8]; double& Wfl = W[9];
     const int bpb = (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12);
 
     for (int i = 0; i < n; i++) {
-      for (int k = 0; k < 8; k++) W[k] += (tgt[k] - W[k]) * wc;
+      for (int k = 0; k < 10; k++) W[k] += (tgt[k] - W[k]) * wc;
       sIn += (tIn - sIn) * sm;
       sPre += (tPre - sPre) * sm;
       sAmpVol += (tAmpVol - sAmpVol) * sm;
@@ -301,6 +307,25 @@ class Engine {
       else if (gOpen && gEnv < gThr * 0.5) gOpen = false;
       gGain += ((gOpen ? 1.0 : 0.0) - gGain) * (gOpen ? gAtk : gRel);
       x *= 1 - Wgate + Wgate * gGain;
+
+      // wah: resonant band-pass swept 380 Hz .. 2.4 kHz by envelope (auto), LFO (sweep) or treadle (foot)
+      const double aw = std::fabs(x);
+      wahEnv += (aw - wahEnv) * (aw > wahEnv ? wahAtk : wahRel);
+      if (Wwah > 1e-4) {
+        const int mode = (int)p[P_wahMode];
+        double u;
+        if (mode == 0) u = std::min(1.0, wahEnv * wahSensMul);
+        else if (mode == 1) { wahPhase += wahInc; if (wahPhase > TWO_PI) wahPhase -= TWO_PI; u = 0.5 - 0.5 * std::cos(wahPhase); }
+        else u = clampd(p[P_wahPos], 0, 1);
+        wahU += (u - wahU) * wahSm;
+        const double fc = 380 * std::pow(6.315789, wahU);
+        const double g = std::tan(PI * fc / fs), k = wahK;
+        const double a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        const double v3 = x - wahIc2, v1 = a1 * wahIc1 + a2 * v3, v2 = wahIc2 + a2 * wahIc1 + a3 * v3;
+        wahIc1 = 2 * v1 - wahIc1; wahIc2 = 2 * v2 - wahIc2;
+        const double y = v1 * k * 3.2 + v2 * 0.35;
+        x += (y - x) * Wwah;
+      }
 
       // drive
       if (Wdrive > 1e-4) {
@@ -324,6 +349,15 @@ class Engine {
         double y = x; for (auto& f : cab) y = f.process(y);
         y *= 1.2;
         x += (y - x) * Wcab;
+      }
+      // flanger: short swept delay (0.25..5 ms) with regeneration
+      flPhase += flInc; if (flPhase > TWO_PI) flPhase -= TWO_PI;
+      const double flMs = 0.25 + (0.15 + 4.6 * p[P_flDepth]) * 0.5 * (1 - std::cos(flPhase));
+      const double flWet = flLine.read(flMs * fs / 1000);
+      flLine.write(x + flWet * flFb * Wfl);
+      if (Wfl > 1e-4) {
+        const double m = p[P_flMix] * Wfl;
+        x = x * (1 - 0.5 * m) + flWet * 0.5 * m * (1 - 0.35 * flFb);
       }
       // chorus
       chLine.write(x);
@@ -402,7 +436,7 @@ class Engine {
     if (meterCount >= meterEvery) {
       meterCount = 0;
       Meters m;
-      m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat;
+      m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat; m.wah = (float)wahU;
       m.loopState = lState; m.pos = lPos; m.len = lLen; m.recLen = recLen; m.layers = nLayers; m.redo = nRedo;
       m.bars = loopBars; m.target = targetLen; m.recording = recOn ? 1 : 0;
       m.level = (float)std::sqrt(lvlRms); m.bass = (float)std::sqrt(lvlBass); m.high = (float)std::sqrt(lvlHigh);
@@ -432,12 +466,14 @@ class Engine {
   std::array<std::atomic<int>, MAX_LAYERS> slotState{};
 
   double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
-  double W[8] = {1, 0, 1, 1, 0, 0, 1, 1}; double wCoef = 0;
+  double W[10] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0}; double wCoef = 0;
   double tIn = 1, gThr = 0, drGain = 1, drLevel = 1, tPre = 1, tStage2 = 1, mix2 = 0, tAmpVol = 1, tMaster = 1;
   double gEnv = 0, gGain = 1; bool gOpen = false; double gRel = 0, gEnvRel = 0, gAtk = 0;
   Biquad drHp, drMid, drLp; TubeStage drStage{0.05};
   Biquad ampHp, ampInter, ampInterHp, toneB, toneM, toneT, toneP; TubeStage ampStage1{0.2}, ampStage2{0.1};
   Biquad cab[7];
+  double wahIc1 = 0, wahIc2 = 0, wahEnv = 0, wahPhase = 0, wahU = 0.5, wahAtk = 0, wahRel = 0, wahSm = 0, wahInc = 0, wahK = 0.1, wahSensMul = 1;
+  DelayLine flLine; double flPhase = 0, flInc = 0, flFb = 0;
   DelayLine chLine; double chPhase = 0, chInc = 0;
   DelayLine dlLine; Biquad dlLp, dlHp; double dlCur = 0, dlTarget = 0, dlGlide = 0;
   Reverb rev; Biquad revHp;
@@ -489,6 +525,11 @@ class Engine {
       cab[2].set(Bq::PEAK, fs, 110, 1.6, 5); cab[3].set(Bq::PEAK, fs, 400, 1.0, -3);
       cab[4].set(Bq::PEAK, fs, 2600, 1.4, 4); cab[5].set(Bq::LP, fs, 4600, 0.9); cab[6].set(Bq::LP, fs, 5200, 0.6);
     }
+    wahInc = TWO_PI * (0.1 + 5.9 * p[P_wahRate] * p[P_wahRate]) / fs;
+    wahK = 1 / (1.5 + 8 * p[P_wahQ]);
+    wahSensMul = 2 + 40 * p[P_wahSens] * p[P_wahSens];
+    flInc = TWO_PI * (0.05 + 4.95 * p[P_flRate] * p[P_flRate]) / fs;
+    flFb = 0.9 * p[P_flRegen];
     chInc = TWO_PI * (0.1 + 4.9 * p[P_chorusRate] * p[P_chorusRate]) / fs;
     const double beatSec = 60.0 / clampd(p[P_bpm], 30, 300);
     const double dSec = p[P_delaySync] > 0 ? beatSec * p[P_delaySync] : p[P_delayTime] / 1000.0;

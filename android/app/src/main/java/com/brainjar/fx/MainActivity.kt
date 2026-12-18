@@ -133,6 +133,7 @@ class MainActivity : Activity() {
                     put("bars", m[13].toInt()); put("target", m[14].toInt())
                 })
                 put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0)
+                if (m.size > 20) put("wah", m[20].toDouble())
             }.toString()
         }
         @JavascriptInterface fun pitch(): Float = NativeEngine.pitch()

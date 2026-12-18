@@ -37,8 +37,9 @@ const MODULES = [
     { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
-  { id: 'cab', name: 'Resonance Chamber', sub: 'speaker cabinet', toggle: 'cabOn', art: 'cone',
-    chan: { k: 'cabType', options: ['1 cell', '4 cells'], hint: ['1x12', '4x12'] }, controls: [] },
+  { id: 'flanger', name: 'Mind Warp', sub: 'flanger', toggle: 'flangerOn', controls: [
+    { k: 'flRate', label: 'Rate', ...pct }, { k: 'flDepth', label: 'Depth', ...pct },
+    { k: 'flRegen', label: 'Feedback', ...pct }, { k: 'flMix', label: 'Mix', ...pct }] },
   { id: 'chorus', name: 'Twin Minds', sub: 'chorus', toggle: 'chorusOn', controls: [
     { k: 'chorusRate', label: 'Rate', ...pct }, { k: 'chorusDepth', label: 'Depth', ...pct }, { k: 'chorusMix', label: 'Mix', ...pct }] },
   { id: 'delay', name: 'Echo Memory', sub: 'delay', toggle: 'delayOn',
@@ -49,12 +50,15 @@ const MODULES = [
       { k: 'delayTone', label: 'Tone', ...pct }, { k: 'delayMix', label: 'Mix', ...pct }] },
   { id: 'reverb', name: 'Deep Space', sub: 'reverb', toggle: 'reverbOn', controls: [
     { k: 'reverbSize', label: 'Size', ...pct }, { k: 'reverbDamp', label: 'Damping', ...pct }, { k: 'reverbMix', label: 'Mix', ...pct }] },
-  { id: 'output', name: 'Transmitter', sub: 'output', toggle: 'monitor', fsLabel: 'Live signal', art: 'antenna', cols: 1, controls: [
-    { k: 'master', label: 'Master', ...db(-24, 6) }] },
-  { id: 'amp', name: 'Cortex', sub: 'amplifier', toggle: 'ampOn', fsLabel: 'Amp power',
-    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 3, controls: [
+  { id: 'wah', name: 'Cerebral Wah', sub: 'wah-wah', toggle: 'wahOn', art: 'treadle',
+    chan: { k: 'wahMode', options: ['Auto', 'Sweep', 'Foot'], hint: ['opens with your picking', 'sweeps by itself', 'drag the treadle to rock it'] }, cols: 3, controls: [
+    { k: 'wahSens', label: 'Sens', ...pct }, { k: 'wahRate', label: 'Rate', ...pct }, { k: 'wahQ', label: 'Peak', ...pct }] },
+  { id: 'amp', name: 'Cortex', sub: 'amplifier · output', toggle: 'ampOn', fsLabel: 'Amp power',
+    toggle2: { k: 'monitor', label: 'Live signal' }, cabSel: true,
+    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 4, controls: [
     { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
-    { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct }] },
+    { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct },
+    { k: 'master', label: 'Master', ...db(-24, 6) }] },
 ];
 
 const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
@@ -66,12 +70,12 @@ const THEMES = {
     mods: {
       jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
       drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
-      cab:    { name: 'Hopper Cabinet', sub: 'speaker cabinet' },
+      flanger: { name: 'Spectral Flange', sub: 'flanger' },
       chorus: { name: 'Prism Split',    sub: 'chorus' },
       delay:  { name: 'Echo Lattice',   sub: 'delay' },
       reverb: { name: 'Oxide Cavern',   sub: 'reverb' },
-      output: { name: 'Emitter',        sub: 'output' },
-      amp:    { name: 'Crystal Stack',  sub: 'amplifier' },
+      wah:    { name: 'Facet Wah',      sub: 'wah-wah' },
+      amp:    { name: 'Crystal Stack',  sub: 'amplifier · output' },
     } },
 };
 let theme = store.get('gfx.theme', 'brain') === 'bismuth' ? 'bismuth' : 'brain';
@@ -89,6 +93,7 @@ function applyTheme(t) {
     m.$.name.textContent = o.name || m.name;
     m.$.sub.textContent = o.sub || m.sub;
     m.$.fs.textContent = o.fs || m.fsLabel || 'Engage';
+    if (m.$.fs2) m.$.fs2.textContent = o.fs2 || m.toggle2.label;
     for (const c of m.controls) if (c.$kl) c.$kl.textContent = (o.k && o.k[c.k]) || c.label;
   }
   LOOP_LABEL.empty = T.loop; if (typeof updateLooper === 'function' && $('lLabel')) updateLooper(loopInfo);
@@ -202,6 +207,31 @@ const CRYSTAL_SVG = (() => {
 </svg>`;
 })();
 
+// wah treadle: shows where the wah is, and dragging it rocks the pedal (switches to Foot mode)
+function makeTreadle() {
+  const t = el('div', 'treadle', `<svg viewBox="0 0 160 74" aria-hidden="true">
+    <rect class="tbase" x="10" y="52" width="140" height="16" rx="4"/>
+    <g class="rocker"><rect class="tplate" x="14" y="30" width="132" height="16" rx="5"/>
+      <g class="tgrip">${Array.from({ length: 9 }, (_, i) => `<rect x="${26 + i * 12.5}" y="33" width="6" height="10" rx="2"/>`).join('')}</g></g>
+    <path class="thinge" d="M72 52 L80 44 L88 52 Z"/>
+  </svg><div class="tlab">heel · drag · toe</div>`);
+  let y0 = 0, p0 = 0, drag = false;
+  t.addEventListener('pointerdown', (e) => { drag = true; y0 = e.clientY; p0 = params.wahPos; t.setPointerCapture(e.pointerId);
+    if ((params.wahMode | 0) !== 2) { setParam('wahMode', 2); refreshUI(); } });
+  t.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const v = Math.max(0, Math.min(1, p0 + (y0 - e.clientY) / 90));
+    setParam('wahPos', v); t.closest('.pedal').style.setProperty('--wah', v.toFixed(3));
+  });
+  const end = () => { drag = false; }; t.addEventListener('pointerup', end); t.addEventListener('pointercancel', end);
+  return t;
+}
+function updateWahEnabled() {
+  const mode = params.wahMode | 0;
+  document.querySelector('.knob[data-k="wahSens"]')?.classList.toggle('disabled', mode !== 0);
+  document.querySelector('.knob[data-k="wahRate"]')?.classList.toggle('disabled', mode !== 1);
+}
+
 function buildBoard() {
   const board = $('board');
   for (const m of MODULES) {
@@ -214,7 +244,7 @@ function buildBoard() {
     else p.appendChild(head);
     if (m.art === 'jar') { p.appendChild(el('div', '', JAR_SVG).firstElementChild); p.appendChild(el('div', '', CRYSTAL_SVG).firstElementChild); }
     if (m.art === 'cone') p.appendChild(el('div', 'cone', '<i></i>'));
-    if (m.art === 'antenna') p.insertBefore(el('div', 'antenna'), head);
+    if (m.art === 'treadle') p.appendChild(makeTreadle());
     if (m.chan) {
       const row = el('div', 'chan');
       const btns = m.chan.options.map((name, i) => {
@@ -222,8 +252,21 @@ function buildBoard() {
         b.addEventListener('click', () => { setParam(m.chan.k, i); apply(i); });
         row.appendChild(b); return b;
       });
-      const apply = (v) => btns.forEach((b, i) => b.classList.toggle('sel', i === (v | 0)));
-      bound.push({ k: m.chan.k, apply }); host.appendChild(row);
+      const apply = (v) => { btns.forEach((b, i) => b.classList.toggle('sel', i === (v | 0))); updateWahEnabled(); };
+      bound.push({ k: m.chan.k, apply });
+      if (m.cabSel) { // speaker cabinet lives inside the amp: Off / 1x12 / 4x12
+        row.classList.add('two');
+        row.appendChild(el('span', 'chlab', 'CAB'));
+        const opts = [['Off', 'no cabinet sim'], ['1×12', 'open-back combo'], ['4×12', 'closed-back stack']];
+        const cb = opts.map(([name, hint], i) => {
+          const b = el('button', '', name); b.title = hint;
+          b.addEventListener('click', () => { if (i === 0) setParam('cabOn', false); else { setParam('cabOn', true); setParam('cabType', i - 1); } applyCab(); });
+          row.appendChild(b); return b;
+        });
+        const applyCab = () => { const sel = params.cabOn ? 1 + (params.cabType | 0) : 0; cb.forEach((b, i) => b.classList.toggle('sel', i === sel)); };
+        bound.push({ k: 'cabOn', apply: applyCab }, { k: 'cabType', apply: applyCab });
+      }
+      host.appendChild(row);
     }
     if (m.select) {
       const sel = el('select');
@@ -244,7 +287,18 @@ function buildBoard() {
     const apply = (v) => p.classList.toggle('on', !!v);
     fs.addEventListener('click', () => { const v = !params[m.toggle]; setParam(m.toggle, v); apply(v); if (navigator.vibrate) navigator.vibrate(12); });
     bound.push({ k: m.toggle, apply });
-    if (isAmp) { const f = el('div', 'ampfoot'); f.append(fs, lab); p.appendChild(f); }
+    if (isAmp) {
+      const f = el('div', 'ampfoot'); f.append(fs, lab);
+      if (m.toggle2) { // second footswitch (live signal on/off)
+        const t2 = m.toggle2, fs2 = el('button', 'fs fs2'); fs2.setAttribute('aria-label', t2.label + ' on/off');
+        const lab2 = el('div', 'fslab', t2.label); m.$.fs2 = lab2;
+        const apply2 = (v) => p.classList.toggle('live', !!v);
+        fs2.addEventListener('click', () => { const v = !params[t2.k]; setParam(t2.k, v); apply2(v); if (navigator.vibrate) navigator.vibrate(12); });
+        bound.push({ k: t2.k, apply: apply2 });
+        f.append(fs2, lab2);
+      }
+      p.appendChild(f);
+    }
     else { p.append(fs, lab); }
     board.appendChild(p);
   }
@@ -260,7 +314,7 @@ function refreshUI() {
   $('bpb').value = params.beatsPerBar; $('bpbOut').textContent = params.beatsPerBar;
   $('metroVol').value = params.metroVol; $('mvOut').textContent = (params.metroVol * 10).toFixed(1);
   $('loopLevel').value = params.loopLevel;
-  buildBeatDots(); updateDelayTimeEnabled();
+  buildBeatDots(); updateDelayTimeEnabled(); updateWahEnabled();
 }
 
 // ------------------------------------------------------------------ presets
@@ -270,6 +324,8 @@ const FACTORY = {
   'Classic Rock': { ampModel: 1, ampGain: 0.8, bass: 1, mid: 1, treble: 1, cabType: 1, delayOn: true, delayTime: 380, delayFeedback: 0.25, delayMix: 0.18, reverbMix: 0.12 },
   'High Gain': { ampModel: 2, ampGain: 0.7, bass: 2, mid: -3, treble: 1, presence: 2, cabType: 1, gateThresh: -50, driveOn: true, drive: 0.15, driveTone: 0.6, driveLevel: 0.75, reverbMix: 0.08 },
   'Ambient Swell': { ampModel: 0, ampGain: 0.3, cabType: 0, chorusOn: true, chorusRate: 0.2, chorusDepth: 0.7, chorusMix: 0.5, delayOn: true, delaySync: 0.75, delayFeedback: 0.55, delayTone: 0.4, delayMix: 0.4, reverbOn: true, reverbSize: 0.92, reverbDamp: 0.3, reverbMix: 0.45 },
+  'Funky Auto-Wah': { ampModel: 0, ampGain: 0.4, cabType: 0, wahOn: true, wahMode: 0, wahSens: 0.6, wahQ: 0.6, reverbOn: true, reverbMix: 0.12 },
+  'Jet Flanger': { ampModel: 1, ampGain: 0.6, cabType: 1, driveOn: true, drive: 0.35, flangerOn: true, flRate: 0.2, flDepth: 0.85, flRegen: 0.7, flMix: 0.8, reverbMix: 0.12 },
 };
 let userPresets = store.get('gfx.presets', {});
 function toneOf(obj) { const t = {}; for (const k of TONE_KEYS) t[k] = obj[k] ?? DEFAULTS[k]; return t; }
@@ -544,6 +600,7 @@ function onEngineMessage(e) {
 function onMeter(m) {
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
   lastInLevel = Math.max(m.inPeak || 0, lastInLevel * 0.9);
+  if (m.wah != null) { const wp = document.querySelector('.pedal.wah'); if (wp) wp.style.setProperty('--wah', (params.wahMode | 0) === 2 ? params.wahPos : m.wah); }
   $('mIn').style.width = toPct(m.inPeak) + '%'; $('mOut').style.width = toPct(m.outPeak) + '%';
   if (m.inPeak > 0.98) { $('clipIn').classList.add('on'); clearTimeout(onMeter._c); onMeter._c = setTimeout(() => $('clipIn').classList.remove('on'), 1500); }
   const root = document.documentElement.style;
