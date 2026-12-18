@@ -1,4 +1,4 @@
-# Brain Jar FX: guitar effects lab (web version)
+# Lobotone: guitar effects lab (web version)
 
 A mobile guitar effects app with a retro sci-fi brain-in-a-jar theme: noise gate, drive pedal, 3-voice amp, cabinet sim, chorus, delay (free or tempo-synced), reverb, a tempo-synced looper with overdub/undo/redo, tuner, metronome, presets and WAV recording.
 

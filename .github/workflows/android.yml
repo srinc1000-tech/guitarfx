@@ -36,19 +36,19 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace -PbuildNumber=${{ github.run_number }}
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk BrainJarFX.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk Lobotone.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BrainJarFX-apk
-          path: BrainJarFX.apk
+          name: Lobotone.apk
+          path: Lobotone.apk
 
       - name: Publish as a release (latest download link)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Brain Jar FX build ${{ github.run_number }}
+          name: Lobotone build ${{ github.run_number }}
           body: |
-            Install on the phone: open https://github.com/${{ github.repository }}/releases/latest/download/BrainJarFX.apk
-          files: BrainJarFX.apk
+            Install on the phone: open https://github.com/${{ github.repository }}/releases/latest/download/Lobotone.apk
+          files: Lobotone.apk
           make_latest: true

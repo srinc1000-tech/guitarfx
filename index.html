@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#07090c">
-<title>Spaux Brain</title>
+<title>Lobotone</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Spaux Brain">
+<meta name="apple-mobile-web-app-title" content="Lobotone">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,7 +24,7 @@
   <radialGradient id="capgradB" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#fff1c9"/><stop offset="0.3" stop-color="#d6a8ff"/><stop offset="0.62" stop-color="#5b6fd8"/><stop offset="1" stop-color="#160f26"/></radialGradient>
 </defs></svg>
 <header class="top">
-  <div class="brand"><svg class="ico-brain" viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><svg class="ico-bis" viewBox="0 0 44 56" aria-hidden="true"><path d="M22 8 40 18 22 28 4 18Z" fill="#f2d08c"/><path d="M4 18 22 28V50L4 40Z" fill="#9a6cff"/><path d="M40 18 22 28V50L40 40Z" fill="#4fb6ff"/><path d="M22 12 33 18 22 24 11 18Z" fill="#c792ff"/><path d="M22 15 28 18 22 21 16 18Z" fill="#ffe2a0"/><path d="M8 23 18 28.5V43L8 37.5Z" fill="#6f8dff"/><path d="M36 23 26 28.5V43L36 37.5Z" fill="#47e0d0"/></svg><span class="bname">Spaux <b>Brain</b></span></div>
+  <div class="brand"><svg class="ico-brain" viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><svg class="ico-bis" viewBox="0 0 44 56" aria-hidden="true"><path d="M22 8 40 18 22 28 4 18Z" fill="#f2d08c"/><path d="M4 18 22 28V50L4 40Z" fill="#9a6cff"/><path d="M40 18 22 28V50L40 40Z" fill="#4fb6ff"/><path d="M22 12 33 18 22 24 11 18Z" fill="#c792ff"/><path d="M22 15 28 18 22 21 16 18Z" fill="#ffe2a0"/><path d="M8 23 18 28.5V43L8 37.5Z" fill="#6f8dff"/><path d="M36 23 26 28.5V43L36 37.5Z" fill="#47e0d0"/></svg><span class="bname">Lobo<b>tone</b></span></div>
   <div class="meters">
     <div class="meter" title="Input level"><span>IN</span><div class="mtrack"><i id="mIn"></i></div><em id="clipIn"></em></div>
     <div class="meter" title="Output level"><span>OUT</span><div class="mtrack"><i id="mOut"></i></div></div>
@@ -152,6 +152,7 @@
 <!-- first-run overlay -->
 <div class="overlay" id="intro">
   <div class="introbox">
+    <div class="appname">Lobo<b>tone</b></div>
     <div class="pickhead">Choose your rig</div>
     <div class="themes">
       <button class="themecard tc-brain" data-pick-theme="brain"><svg class="ico-brain" viewBox="0 0 44 56" aria-hidden="true"><rect x="9" y="2" width="26" height="6" rx="2" fill="#8a989e"/><rect x="5" y="8" width="34" height="40" rx="7" fill="rgba(52,240,200,0.25)" stroke="#bfe" stroke-width="1.5"/><g fill="#ff6fae"><circle cx="17" cy="27" r="7"/><circle cx="27" cy="27" r="7"/><circle cx="22" cy="22" r="7"/><circle cx="22" cy="31" r="6"/></g><path d="M22 18v18M15 25q3 2 0 5M29 25q-3 2 0 5" stroke="#b83a72" stroke-width="1.3" fill="none"/><rect x="7" y="48" width="30" height="6" rx="2" fill="#38444a"/></svg><span class="tname">Spaux <b>Brain</b></span><span class="tdesc">Mad-science lab · brain hologram</span></button>

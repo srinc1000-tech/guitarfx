@@ -1,4 +1,4 @@
-/* Brain Jar FX — retro sci-fi lab console theme (original artwork) */
+/* Lobotone — retro sci-fi lab console theme (original artwork) */
 @font-face { font-family: "Michroma"; src: url("fonts/michroma.woff2") format("woff2"); font-display: swap; } /* SIL Open Font License, see fonts/OFL-michroma.txt */
 :root {
   --bg: #07090c; --panel: #11151b; --line: #26303a; --text: #e6f4f1; --dim: #7f938f;
@@ -560,3 +560,10 @@ body[data-theme="bismuth"] .treadle .tgrip rect { fill: #a77cff; }
 body[data-theme="bismuth"] .treadle .thinge { fill: #f3d08c; }
 body[data-theme="bismuth"] .pedal.amp.live .fs2 { box-shadow: 0 0 12px rgba(199,146,255,0.7), 0 4px 6px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(255,255,255,0.35), inset 0 0 0 6px rgba(122,90,42,0.6), inset 0 0 0 9px rgba(255,236,190,0.5); }
 body[data-theme="bismuth"] .chan .chlab { color: var(--gold); }
+
+/* app wordmark on the startup screen */
+.appname { font-family: var(--disp); font-weight: 900; font-size: 34px; letter-spacing: 6px; text-transform: uppercase; text-align: center; line-height: 1; margin: 0 0 6px; color: #e8f4f2; text-shadow: 0 0 10px rgba(255,111,174,0.55); }
+.appname b { color: var(--fluid); text-shadow: 0 0 12px rgba(52,240,200,0.75); }
+body[data-theme="bismuth"] .appname { font-family: "Michroma", var(--disp); letter-spacing: 4px; background: var(--iri); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+body[data-theme="bismuth"] .appname b { color: inherit; text-shadow: none; }
+@media (max-height: 420px) { .appname { font-size: 26px; margin-bottom: 2px; } }

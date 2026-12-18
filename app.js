@@ -65,8 +65,8 @@ const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
 // ------------------------------------------------------------------ themes
 // Spaux Brain = the original lab names above. Digital Bismuth Fuzz renames modules (same sound, new look).
 const THEMES = {
-  brain:   { brand: 'Spaux <b>Brain</b>', title: 'Spaux Brain', loop: 'Thought Loop', color: '#07090c' },
-  bismuth: { brand: 'Digital Bismuth <b>Fuzz</b>', title: 'Digital Bismuth Fuzz', loop: 'Crystal Loop', color: '#07060c',
+  brain:   { brand: 'Lobo<b>tone</b>', title: 'Lobotone', loop: 'Thought Loop', color: '#07090c' },
+  bismuth: { brand: 'Lobo<b>tone</b>', title: 'Lobotone', loop: 'Crystal Loop', color: '#07060c',
     mods: {
       jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
       drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
@@ -526,7 +526,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) listDevices(); });
 
 // ------------------------------------------------------------------ native app backend (Android, Oboe engine)
-// Inside the Spaux Brain app, window.NativeAudio is the bridge to the low-latency C++ engine.
+// Inside the Lobotone app, window.NativeAudio is the bridge to the low-latency C++ engine.
 // A tiny stand-in for the AudioContext/AudioWorkletNode lets the rest of this file stay the same.
 const NATIVE = !!(window.NativeAudio && NativeAudio.isNative && NativeAudio.isNative());
 let nativeLevels = { level: 0, bass: 0, high: 0 }, nativePoll = 0;
@@ -570,7 +570,7 @@ function nativeSend(msg) {
       break;
     case 'exportLoop': {
       let r = {}; try { r = JSON.parse(NativeAudio.exportLoop(params.bpm)); } catch {}
-      toast(r.empty ? 'Nothing in the looper yet' : r.ok ? `Loop saved to Music › Spaux Brain › ${r.name}` : 'Could not save the loop', 4000);
+      toast(r.empty ? 'Nothing in the looper yet' : r.ok ? `Loop saved to Music › Lobotone › ${r.name}` : 'Could not save the loop', 4000);
       break;
     }
   }
@@ -578,10 +578,10 @@ function nativeSend(msg) {
 function addNativeTake(r) {
   if (!r.ok) { toast('Could not save the take', 3000); return; }
   const li = document.createElement('li');
-  li.innerHTML = `<div class="trow"><span></span><span class="dim">${Number(r.seconds).toFixed(1)} s</span></div><div class="dim small">Saved in Music › Spaux Brain</div>`;
+  li.innerHTML = `<div class="trow"><span></span><span class="dim">${Number(r.seconds).toFixed(1)} s</span></div><div class="dim small">Saved in Music › Lobotone</div>`;
   li.querySelector('span').textContent = r.name;
   $('takes').prepend(li); $('noTakes').hidden = true;
-  toast('Take saved to Music › Spaux Brain', 3000);
+  toast('Take saved to Music › Lobotone', 3000);
 }
 
 // ------------------------------------------------------------------ engine → UI
