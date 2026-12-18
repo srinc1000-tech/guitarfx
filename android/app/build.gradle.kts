@@ -32,7 +32,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("sideload")
+            // The Play bundle is built unsigned and signed afterwards with the private upload key
+            // (which is not stored in this public repo). The sideload APK uses the test key.
+            signingConfig = if (project.hasProperty("unsignedBundle")) null else signingConfigs.getByName("sideload")
         }
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }

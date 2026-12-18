@@ -51,6 +51,12 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
+            // links to real websites (privacy policy, etc.) open in the phone's browser
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url
+                if (u.host == "appassets.androidplatform.net") return false
+                return try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u)); true } catch (e: Exception) { true }
+            }
         }
         billing = Billing(this) { state ->
             web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }

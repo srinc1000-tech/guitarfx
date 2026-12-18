@@ -35,8 +35,14 @@ jobs:
         working-directory: android
         run: gradle assembleRelease --no-daemon --stacktrace -PbuildNumber=${{ github.run_number }}
 
-      - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk Lobotone.apk
+      - name: Build the Google Play bundle (unsigned; signed later with the private upload key)
+        working-directory: android
+        run: gradle bundleRelease --no-daemon --stacktrace -PbuildNumber=${{ github.run_number }} -PunsignedBundle=true
+
+      - name: Name the APK and bundle
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Lobotone.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab Lobotone-unsigned.aab
 
       - uses: actions/upload-artifact@v4
         with:
@@ -50,5 +56,7 @@ jobs:
           name: Lobotone build ${{ github.run_number }}
           body: |
             Install on the phone: open https://github.com/${{ github.repository }}/releases/latest/download/Lobotone.apk
-          files: Lobotone.apk
+          files: |
+            Lobotone.apk
+            Lobotone-unsigned.aab
           make_latest: true

@@ -601,3 +601,4 @@ body[data-theme="bismuth"] .upfeat b { color: #c792ff; }
 body[data-theme="bismuth"] .upwhy { color: #c792ff; }
 @media (max-height: 420px) { .upbox { padding: 10px 16px 6px; } .upbox .appname { font-size: 22px; } .upfeat li { padding: 5px 8px; } }
 .propedal .lockcover b { font-size: 13px; padding: 6px 12px; border-radius: 9px; }
+.privlink { color: var(--dim); }
