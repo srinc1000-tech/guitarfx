@@ -5,7 +5,8 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', showCaption: true, intro: true };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Damn It Jim!', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
+  let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
   if (S.v !== 3) { S.v = 3; S.flip = true; S.mirror = false; try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} }
@@ -112,68 +113,47 @@ const Holo = (() => {
     let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
     return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   }
-  // The owner's own bismuth crystal, photographed from 8 sides and cut out onto black.
-  // The intro turns through the views like a slow turntable, blending one into the next.
-  const BIS_N = 8, BISV = [];
-  let bisLoaded = 0, bisReady = false, bisFirst = 0;
-  for (let i = 0; i < BIS_N; i++) {
-    const v = { img: new Image(), glow: null, glints: [] };
-    v.img.onload = () => {
-      try {
-        // pre-blurred copy for the coloured glow (cheaper than blurring every frame)
-        const gw = 180, gh = Math.round(180 * v.img.naturalHeight / v.img.naturalWidth);
-        const gc = document.createElement('canvas'); gc.width = gw + 60; gc.height = gh + 60;
-        const gx = gc.getContext('2d'); gx.filter = 'blur(12px)'; gx.drawImage(v.img, 30, 30, gw, gh); v.glow = gc;
-        // sparkle spots on the brightest facets
-        const c = document.createElement('canvas'); c.width = 160; c.height = Math.round(160 * v.img.naturalHeight / v.img.naturalWidth);
-        const x = c.getContext('2d'); x.drawImage(v.img, 0, 0, c.width, c.height);
-        const d = x.getImageData(0, 0, c.width, c.height).data, pts = [];
-        for (let yy = 2; yy < c.height - 2; yy += 2) for (let xx = 2; xx < c.width - 2; xx += 2) {
-          const k = (yy * c.width + xx) * 4, s = d[k] + d[k + 1] + d[k + 2];
-          if (s > 560) pts.push([xx / c.width, yy / c.height, s]);
-        }
-        pts.sort((p, q) => q[2] - p[2]);
-        for (let k = 0; k < pts.length && v.glints.length < 18; k += Math.max(1, Math.floor(pts.length / 18))) v.glints.push(pts[k]);
-      } catch {}
-      if (++bisLoaded === BIS_N) bisReady = true;
-    };
-    v.img.src = `bismuth-${i + 1}.jpg`;
-    BISV.push(v);
-  }
-  function drawBisView(g, W, H, t, v, turn, a, zoom) {
-    if (a <= 0.002) return;
-    const ih = v.img.naturalHeight, iw = v.img.naturalWidth;
-    let h = H * 0.88 * S.size * zoom, w = (iw * h) / ih;
-    if (w > W * 0.8) { h *= (W * 0.8) / w; w = W * 0.8; }
-    const sx = Math.max(0.05, 1 - 0.35 * Math.abs(turn));
+  // Bismuth crystal clip (made by the app's owner with Google Gemini, cleaned onto black, looped by rocking).
+  const vid = document.createElement('video');
+  vid.muted = true; vid.defaultMuted = true; vid.loop = true; vid.playsInline = true; vid.preload = 'auto';
+  vid.setAttribute('muted', ''); vid.setAttribute('playsinline', ''); vid.src = 'crystal.mp4';
+  let vidOK = false; vid.addEventListener('loadeddata', () => { vidOK = true; });
+  vid.addEventListener('error', () => { vidOK = false; });
+  const glowCv = document.createElement('canvas'); glowCv.width = 200; glowCv.height = 119;
+  const glowCx = glowCv.getContext('2d');
+  function vidPlay() { try { const p = vid.play(); if (p && p.catch) p.catch(() => {}); } catch {} }
+  // call from a tap so mobile browsers allow playback later
+  function primeVideo() { try { const p = vid.play(); if (p && p.then) p.then(() => { if (!showing) vid.pause(); }).catch(() => {}); } catch {} }
+  function drawCrystal(g, W, H, t, alpha, boxW, boxH, cy) {
+    if (alpha <= 0.002) return false;
+    if (!vidOK || vid.readyState < 2) return false;
+    const vw = vid.videoWidth || 600, vh = vid.videoHeight || 356;
+    const pulse = 1 + 0.05 * bass * S.react + 0.03 * level;
+    let h = boxH * 0.97 * S.size * pulse, w = vw * h / vh;
+    if (w > boxW * 0.98) { h *= boxW * 0.98 / w; w = boxW * 0.98; }
+    const x = W / 2 - w / 2, y = cy - h / 2;
     g.save();
-    g.translate(W / 2 + turn * W * 0.1, H / 2); g.scale(sx, 1);
     g.globalCompositeOperation = 'lighter';
-    if (v.glow) { g.globalAlpha = a * 0.6; const gs = w / 180; g.drawImage(v.glow, -w / 2 - 30 * gs, -h / 2 - 30 * gs, v.glow.width * gs, v.glow.height * gs); }
-    g.globalAlpha = a;
-    g.drawImage(v.img, -w / 2, -h / 2, w, h);
-    for (let i = 0; i < v.glints.length; i++) {
-      const tw = Math.max(0, Math.sin(t / 260 + i * 2.39)); if (tw < 0.55) continue;
-      const k = (tw - 0.55) / 0.45, x = -w / 2 + v.glints[i][0] * w, y = -h / 2 + v.glints[i][1] * h, r = h * 0.03 * k;
-      const sg = g.createRadialGradient(x, y, 0, x, y, r * 0.5);
-      sg.addColorStop(0, `rgba(255,255,255,${0.9 * k})`); sg.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = sg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
-      g.strokeStyle = `rgba(255,255,255,${0.7 * k})`; g.lineWidth = Math.max(1, h / 500);
-      g.beginPath(); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
+    // coloured glow from a small blurred copy
+    try { glowCx.clearRect(0, 0, 200, 119); glowCx.filter = 'blur(7px)'; glowCx.drawImage(vid, 0, 0, 200, 119); glowCx.filter = 'none'; } catch {}
+    g.globalAlpha = alpha * (0.45 + 0.55 * level);
+    g.drawImage(glowCv, x - w * 0.06, y - h * 0.06, w * 1.12, h * 1.12);
+    g.globalAlpha = alpha;
+    g.drawImage(vid, x, y, w, h);
+    // louder playing -> the metal catches more light
+    if (level > 0.02) { g.globalAlpha = alpha * Math.min(0.7, level * 0.8 * (0.4 + S.react)); g.drawImage(vid, x, y, w, h); }
+    // picked notes -> star glints on the rims
+    for (const pu of pulses) {
+      const k = 1 - pu.t / 1.2; if (k <= 0) continue;
+      const gx = x + w * (0.3 + 0.4 * ((pu.o * 0.6180339) % 1)), gy = y + h * (0.15 + 0.6 * ((pu.o * 0.4142135) % 1)), r = h * 0.07 * k * (0.6 + pu.s * 0.6);
+      const sg = g.createRadialGradient(gx, gy, 0, gx, gy, r * 0.45);
+      sg.addColorStop(0, `rgba(255,250,235,${0.9 * k * alpha})`); sg.addColorStop(1, 'rgba(255,250,235,0)');
+      g.globalAlpha = 1; g.fillStyle = sg; g.fillRect(gx - r, gy - r, 2 * r, 2 * r);
+      g.strokeStyle = `rgba(255,245,225,${0.75 * k * alpha})`; g.lineWidth = Math.max(1, h / 400);
+      g.beginPath(); g.moveTo(gx - r, gy); g.lineTo(gx + r, gy); g.moveTo(gx, gy - r); g.lineTo(gx, gy + r); g.stroke();
     }
     g.restore();
-  }
-  function drawBismuthPhoto(g, W, H, t, it, alpha) {
-    const SEG = 1.4, HOLD = 0.85;                 // ~3.5 views per 5 s intro; next intro starts further round
-    const step = Math.floor(it / SEG), u = it - step * SEG;
-    const k = (bisFirst + step) % BIS_N, next = (k + 1) % BIS_N;
-    const sway = 0.12 * Math.sin(t / 770), zoom = 1 + 0.05 * Math.min(1, it / 5);
-    if (u < HOLD) drawBisView(g, W, H, t, BISV[k], sway, alpha, zoom);
-    else {
-      const q = (u - HOLD) / (SEG - HOLD), e = q * q * (3 - 2 * q);
-      drawBisView(g, W, H, t, BISV[k], sway - e, alpha * (1 - e), zoom);
-      drawBisView(g, W, H, t, BISV[next], sway + (1 - e), alpha * e, zoom);
-    }
+    return true;
   }
   function drawBismuth(g, W, H, t, alpha) {
     if (alpha <= 0.001) return;
@@ -410,7 +390,7 @@ const Holo = (() => {
     if (want === showing) return;
     showing = want;
     wrap.hidden = !want;
-    if (want) { showStart = performance.now(); bisFirst = (bisFirst + 3) % BIS_N; resize(); start(); } else stop();
+    if (want) { showStart = performance.now(); try { vid.currentTime = 0; } catch {} vidPlay(); resize(); start(); } else { stop(); try { vid.pause(); } catch {} }
   }
   function setPreview(on) { preview = on; update(); }
 
@@ -461,7 +441,7 @@ const Holo = (() => {
     readAudio(dt);
 
     const W = canvas.width, H = canvas.height, cx = W / 2;
-    const cap = S.showCaption && S.caption.trim().toUpperCase();
+    const cap = S.showCaption && (mode === 'bismuth' ? (S.caption2 || '') : S.caption).trim().toUpperCase();
     const capH = cap ? H * 0.14 : 0;              // band reserved for the caption
     const avail = H - capH, pad = H * 0.015;
     const base = Math.min((avail - 2 * pad) / (EXT.top - EXT.bot) / 1.04, (W * 0.98) / (2 * EXT.wid)); // largest that fits, with room to pulse
@@ -477,12 +457,26 @@ const Holo = (() => {
     if (GLB.ready) g.clearRect(0, 0, W, H); // GPU brain shows through from the layer underneath
     else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
 
-    // bismuth intro for 5 s, then the brain fades in
     const it = (t - showStart) / 1000, INTRO = 5;
+    if (mode === 'bismuth') {
+      // Digital Bismuth Fuzz: the crystal is the hologram, reacting to the playing
+      if (GLB.cv) GLB.cv.style.opacity = '0';
+      for (let i = pulses.length - 1; i >= 0; i--) { pulses[i].t += dt; if (pulses[i].t > 1.2) pulses.splice(i, 1); }
+      const a = Math.min(1, it / 0.6);
+      g.globalCompositeOperation = 'lighter';
+      const halo = g.createRadialGradient(cx, (H - capH) / 2, H * 0.05, cx, (H - capH) / 2, H * 0.6);
+      halo.addColorStop(0, `rgba(170,120,255,${(0.10 + 0.25 * level) * a})`); halo.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = halo; g.fillRect(0, 0, W, H);
+      if (!drawCrystal(g, W, H, t, a, W, (H - capH) * 0.96, (H - capH) / 2 + pad)) drawBismuth(g, W, H, t, a);
+      drawCaption(g, W, H, t, cap, capH, cx, [199, 146, 255], [255, 226, 160]);
+      scan(g, W, H, t);
+      return;
+    }
+    // Spaux Brain: bismuth crystal for 5 s, then the brain fades in
     let brainA = 1;
     if (S.intro && it < INTRO + 0.1) {
       const bisA = Math.min(1, it / 0.5) * Math.min(1, Math.max(0, (INTRO - it) / 0.7));
-      if (bisReady) drawBismuthPhoto(g, W, H, t, it, bisA); else drawBismuth(g, W, H, t, bisA);
+      if (!drawCrystal(g, W, H, t, bisA, W, H * 0.92, H / 2)) drawBismuth(g, W, H, t, bisA);
       brainA = Math.max(0, Math.min(1, (it - (INTRO - 0.5)) / 0.8));
       if (brainA <= 0) { if (GLB.cv) GLB.cv.style.opacity = '0'; return; }
     } else if (S.intro && it < INTRO + 0.9) {
@@ -571,32 +565,38 @@ const Holo = (() => {
     }
     } // end drawn-brain fallback
 
-    // caption
-    if (cap) {
-      const fs = Math.round(capH * 0.6);
-      g.font = `${fs}px Michroma, "Arial Black", sans-serif`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      const ty = H - capH * 0.52, flick = 0.85 + 0.15 * Math.sin(t / 90) * Math.sin(t / 37);
-      let tw0 = g.measureText(cap).width;
-      if (tw0 > W * 0.92) { g.font = `${Math.round(fs * W * 0.92 / tw0)}px Michroma, "Arial Black", sans-serif`; }
-      g.globalCompositeOperation = 'lighter';
-      g.shadowColor = `rgba(255,111,174,${0.6 + 0.4 * level})`; g.shadowBlur = fs * (0.35 + 0.5 * level);
-      g.fillStyle = `rgba(255,140,195,${(0.75 + 0.25 * level) * flick})`;
-      g.fillText(cap, cx, ty);
-      g.shadowBlur = 0;
-      g.fillStyle = `rgba(255,235,245,${0.45 * flick})`; g.fillText(cap, cx, ty);
-    }
-
-    // faint scanline shimmer
+    drawCaption(g, W, H, t, cap, capH, cx, [255, 111, 174], [255, 140, 195]);
+    scan(g, W, H, t);
+  }
+  function drawCaption(g, W, H, t, cap, capH, cx, glowRGB, textRGB) {
+    if (!cap) return;
+    const fs = Math.round(capH * 0.6);
+    g.save();
+    g.font = `${fs}px Michroma, "Arial Black", sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const ty = H - capH * 0.52, flick = 0.85 + 0.15 * Math.sin(t / 90) * Math.sin(t / 37);
+    const tw0 = g.measureText(cap).width;
+    if (tw0 > W * 0.92) g.font = `${Math.round(fs * W * 0.92 / tw0)}px Michroma, "Arial Black", sans-serif`;
+    g.globalAlpha = 1; g.globalCompositeOperation = 'lighter';
+    g.shadowColor = `rgba(${glowRGB},${0.6 + 0.4 * level})`; g.shadowBlur = fs * (0.35 + 0.5 * level);
+    g.fillStyle = `rgba(${textRGB},${(0.75 + 0.25 * level) * flick})`;
+    g.fillText(cap, cx, ty);
+    g.shadowBlur = 0;
+    g.fillStyle = `rgba(255,240,245,${0.45 * flick})`; g.fillText(cap, cx, ty);
+    g.restore();
+  }
+  function scan(g, W, H, t) {
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
     g.fillStyle = 'rgba(0,0,0,0.12)';
     const step = Math.max(3, Math.round(H / 200)), off = Math.floor((t / 40) % step);
     for (let y = off; y < H; y += step) g.fillRect(0, y, W, 1);
   }
+  function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save,
+    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo,
+    get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
   };

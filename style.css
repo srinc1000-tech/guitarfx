@@ -358,3 +358,159 @@ button.small { padding: 5px 9px; font-size: 12px; }
 
 .pname { font-size: 10.5px; letter-spacing: 0.5px; }
 .pedal.amp .pname { font-size: 13px; letter-spacing: 2px; }
+
+/* ======================================================================
+   Themes. Default look = Spaux Brain (above). Digital Bismuth Fuzz below.
+   ====================================================================== */
+.ico-bis, .crystalart { display: none; }
+body[data-theme="bismuth"] .ico-brain, body[data-theme="bismuth"] .jarart { display: none; }
+body[data-theme="bismuth"] .ico-bis { display: block; }
+body[data-theme="bismuth"] .crystalart { display: block; }
+
+/* startup theme picker */
+.pickhead { font-family: var(--disp); font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: var(--dim); text-align: center; margin-bottom: 8px; }
+.themes { display: flex; gap: 12px; justify-content: center; margin: 4px 0 12px; }
+.themecard { flex: 1; max-width: 250px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 10px; border-radius: 12px; border: 2px solid var(--line); background: #10141a; }
+.themecard svg { width: 46px; height: 58px; }
+.themecard .tname { font-family: var(--disp); font-weight: 900; letter-spacing: 1.5px; text-transform: uppercase; font-size: 13px; }
+.themecard .tdesc { font-size: 11px; color: var(--dim); }
+.themecard .ico-bis, .themecard .ico-brain { display: block !important; }
+.tc-brain .tname b { color: #34f0c8; } .tc-bis .tname b { color: #c792ff; }
+.tc-brain.sel { border-color: #34f0c8; box-shadow: 0 0 14px rgba(52,240,200,0.45), inset 0 0 20px rgba(255,111,174,0.12); }
+.tc-bis.sel { border-color: #c792ff; box-shadow: 0 0 14px rgba(199,146,255,0.5), inset 0 0 22px rgba(255,214,140,0.14);
+  background: linear-gradient(135deg, rgba(255,214,140,0.12), rgba(199,146,255,0.12) 45%, rgba(90,170,255,0.12)), #10101a; }
+.themerow button.sel { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+/* ---------------- Digital Bismuth Fuzz ---------------- */
+body[data-theme="bismuth"] {
+  --bg: #07060c; --line: #2c2440; --text: #f1ecff; --dim: #9a8fb5;
+  --fluid: #7fd0ff; --brain: #c792ff; --amber: #f3c76b; --accent: #c792ff;
+  --gold: #f3d08c; --violet: #a77cff; --oxblue: #5aa8ff; --teal: #47e0d0;
+  --iri: linear-gradient(125deg, #f3d08c 0%, #e39bd8 22%, #a77cff 42%, #5a8cff 62%, #47e0d0 80%, #f3d08c 100%);
+}
+body[data-theme="bismuth"] .top { background: linear-gradient(#1a1526, #0c0a13); box-shadow: 0 1px 0 #2f2642, inset 0 -3px 0 rgba(199,146,255,0.1); }
+body[data-theme="bismuth"] .brand { font-family: "Michroma", var(--disp); letter-spacing: 1.5px; font-size: 12px; }
+body[data-theme="bismuth"] .brand .bname { background: var(--iri); -webkit-background-clip: text; background-clip: text; color: transparent; }
+body[data-theme="bismuth"] .brand b { color: inherit; text-shadow: none; }
+body[data-theme="bismuth"] .brand svg { filter: drop-shadow(0 0 5px rgba(199,146,255,0.7)); }
+body[data-theme="bismuth"] .tb.icon { color: var(--gold); }
+body[data-theme="bismuth"] .mtrack i { background: linear-gradient(90deg, #5a8cff, #a77cff 45%, #f3d08c 78%, var(--red)); background-size: 240px 100%; }
+body[data-theme="bismuth"] .power.on i { background: var(--brain); box-shadow: 0 0 12px var(--brain), 0 0 3px #fff inset; }
+
+/* board: dark slab etched with square spirals */
+body[data-theme="bismuth"] .board {
+  background:
+    radial-gradient(ellipse at 15% 0%, rgba(199,146,255,0.10), transparent 55%),
+    radial-gradient(ellipse at 85% 100%, rgba(90,168,255,0.08), transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cpath d='M4 4h40v40H8V8h32v32H12V12h24v24H16V16h16v16H20V20h8v8' fill='none' stroke='%23c792ff' stroke-opacity='0.07' stroke-width='1.2'/%3E%3C/svg%3E") 0 0 / 48px 48px,
+    #09070f;
+}
+
+/* enclosures: iridescent oxidised metal with stepped hopper rims */
+body[data-theme="bismuth"] .pedal {
+  --ink: #fff7e6; --kc: var(--gold); --led: var(--brain);
+  border-radius: 4px;
+  background: linear-gradient(165deg, rgba(10,6,20,0.25), rgba(10,6,20,0.72)), var(--iri2, var(--iri));
+  box-shadow:
+    0 10px 24px rgba(0,0,0,0.7), 0 0 0 1px #000,
+    inset 0 0 0 2px rgba(255,236,190,0.75), inset 0 0 0 4px rgba(20,10,30,0.7),
+    inset 0 0 0 6px rgba(199,146,255,0.55), inset 0 0 0 8px rgba(20,10,30,0.65),
+    inset 0 0 0 10px rgba(90,168,255,0.35), inset 0 0 0 12px rgba(20,10,30,0.45);
+  padding: 16px 12px;
+}
+/* rivets -> small square-spiral bosses in the corners */
+body[data-theme="bismuth"] .pedal::before {
+  inset: 13px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M1 1h10v10H3V3h6v6H5V5h2' fill='none' stroke='%23f3d08c' stroke-width='1.3'/%3E%3C/svg%3E") top left / 12px 12px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M11 1H1v10h8V3H3v6h4V5H5' fill='none' stroke='%23f3d08c' stroke-width='1.3'/%3E%3C/svg%3E") top right / 12px 12px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M1 11h10V1H3v8h6V3H5v4' fill='none' stroke='%23f3d08c' stroke-width='1.3'/%3E%3C/svg%3E") bottom left / 12px 12px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M11 11H1V1h8v8H3V3h4v4' fill='none' stroke='%23f3d08c' stroke-width='1.3'/%3E%3C/svg%3E") bottom right / 12px 12px no-repeat;
+  opacity: 0.8;
+}
+body[data-theme="bismuth"] .pedal:not(:last-child)::after { top: 52px; height: 6px; border-radius: 0; background: #1b1428;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
+body[data-theme="bismuth"] .pedal.on:not(:last-child)::after { background: linear-gradient(90deg, var(--gold), var(--brain)); box-shadow: none; filter: drop-shadow(0 0 4px var(--brain)); }
+
+/* each pedal gets its own slice of the oxide rainbow */
+body[data-theme="bismuth"] .pedal.jar    { --iri2: linear-gradient(140deg, #2a2340, #120e1e); }
+body[data-theme="bismuth"] .pedal.drive  { --iri2: linear-gradient(140deg, #f3d08c, #e39bd8 55%, #a77cff); --kc: #fff0c2; }
+body[data-theme="bismuth"] .pedal.cab    { --iri2: linear-gradient(140deg, #3b2f5c, #15101f); }
+body[data-theme="bismuth"] .pedal.chorus { --iri2: linear-gradient(140deg, #e39bd8, #a77cff 50%, #5a8cff); --kc: #ffe2fb; --led: #ffb0f2; }
+body[data-theme="bismuth"] .pedal.delay  { --iri2: linear-gradient(140deg, #5a8cff, #47e0d0 60%, #9ff2d9); --kc: #e2fffb; --led: #9ff; }
+body[data-theme="bismuth"] .pedal.reverb { --iri2: linear-gradient(140deg, #4a3a9a, #1d1650 60%, #0e0a24); --kc: #d8c8ff; --led: #b59cff; }
+body[data-theme="bismuth"] .pedal.output { --iri2: linear-gradient(140deg, #f3d08c, #b98a46 60%, #5e4524); --kc: #fff3d1; --led: var(--gold); }
+body[data-theme="bismuth"] .pedal.reverb { background-image: linear-gradient(165deg, rgba(10,6,20,0.15), rgba(10,6,20,0.55)), var(--iri2); }
+body[data-theme="bismuth"] .pedal.drive { background-image: linear-gradient(165deg, rgba(10,6,20,0.25), rgba(10,6,20,0.7)), var(--iri2); }
+
+body[data-theme="bismuth"] .pname { font-family: "Michroma", var(--disp); font-weight: 400; font-size: 11.5px; letter-spacing: 1px;
+  background: linear-gradient(180deg, #fff6dc, #f3d08c 60%, #c99a4a); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none;
+  filter: drop-shadow(0 1px 0 rgba(0,0,0,0.8)); }
+body[data-theme="bismuth"] .led { width: 10px; height: 10px; border-radius: 1px; transform: rotate(45deg); background: #1a1226; }
+body[data-theme="bismuth"] .knob .cap { fill: url(#capgradB); stroke: #f3d08c; stroke-width: 1.2; }
+body[data-theme="bismuth"] .knob .track { stroke: rgba(0,0,0,0.55); stroke-dasharray: 3 2; }
+body[data-theme="bismuth"] .knob .ptr { stroke: #fff6dc; }
+body[data-theme="bismuth"] .knob .kv { background: rgba(14,8,24,0.85); }
+/* faceted gold footswitch */
+body[data-theme="bismuth"] .fs { border-radius: 6px; border: 2px solid #1a1226;
+  background: linear-gradient(135deg, #fff1c9, #f3d08c 35%, #b98a46 70%, #7a5a2a);
+  box-shadow: 0 4px 6px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(255,255,255,0.35), inset 0 0 0 6px rgba(122,90,42,0.6), inset 0 0 0 9px rgba(255,236,190,0.5); }
+body[data-theme="bismuth"] .pedal.on .fs { box-shadow: 0 0 12px rgba(199,146,255,0.6), 0 4px 6px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(255,255,255,0.35), inset 0 0 0 6px rgba(122,90,42,0.6), inset 0 0 0 9px rgba(255,236,190,0.5); }
+body[data-theme="bismuth"] .chan button { border-radius: 2px; }
+body[data-theme="bismuth"] .chan button.sel { background: var(--gold); color: #1a1226; box-shadow: 0 0 8px var(--gold); }
+body[data-theme="bismuth"] .pedal select { border-radius: 2px; background: rgba(14,8,24,0.6); }
+
+/* crystal art in the input module */
+.crystalart { height: clamp(84px, calc(100dvh - 292px), 128px); width: auto; aspect-ratio: 140 / 160; flex: none; margin: 0 0 -4px; overflow: visible; }
+.crystalart .cglow { transform-origin: 70px 70px; animation: cfloat 6s ease-in-out infinite;
+  filter: drop-shadow(0 0 calc(3px + 16px * var(--lvl)) rgba(199,146,255, calc(0.4 + 0.6 * var(--lvl)))) brightness(calc(0.85 + 0.45 * var(--lvl))); }
+.crystalart .glint { opacity: calc(0.2 + 0.8 * var(--gate)); transform-origin: 104px 42px; animation: twinkle 2.4s ease-in-out infinite; }
+@keyframes cfloat { 50% { transform: translateY(-3px) rotate(1deg); } }
+@keyframes twinkle { 50% { transform: scale(0.6) rotate(45deg); } }
+
+/* cabinet: stepped square "hopper" grille instead of a round cone */
+body[data-theme="bismuth"] .pedal.cab .cone i { border-radius: 3px; width: 86px; height: 86px;
+  background: #0b0812;
+  box-shadow: 0 0 0 2px #000, inset 0 0 0 4px #f3d08c, inset 0 0 0 9px #140e20, inset 0 0 0 12px #c792ff, inset 0 0 0 17px #140e20,
+    inset 0 0 0 20px #5a8cff, inset 0 0 0 25px #140e20, inset 0 0 0 28px #47e0d0, inset 0 0 0 43px #0b0812; }
+body[data-theme="bismuth"] .pedal.cab.on .cone i { box-shadow: 0 0 calc(6px + 22px * var(--lvl)) rgba(199,146,255,0.65), 0 0 0 2px #000, inset 0 0 0 4px #f3d08c, inset 0 0 0 9px #140e20, inset 0 0 0 12px #c792ff, inset 0 0 0 17px #140e20,
+    inset 0 0 0 20px #5a8cff, inset 0 0 0 25px #140e20, inset 0 0 0 28px #47e0d0, inset 0 0 0 43px #0b0812; }
+
+/* output: antenna becomes a little crystal spire */
+body[data-theme="bismuth"] .pedal.output .antenna { background: linear-gradient(#f3d08c, #6b4f2a); }
+body[data-theme="bismuth"] .pedal.output .antenna::before { border-radius: 1px; transform: rotate(45deg); background: #3a2a50; }
+body[data-theme="bismuth"] .pedal.output.on .antenna::before { background: var(--brain); box-shadow: 0 0 10px var(--brain); }
+
+/* amp: dark crystal console with a gold-and-violet faceplate */
+body[data-theme="bismuth"] .pedal.amp { --ink: #f9ecc8; --kc: var(--gold); --led: var(--brain);
+  background: linear-gradient(165deg, rgba(10,6,20,0.2), rgba(10,6,20,0.7)), linear-gradient(125deg, #3b2f5c, #1a1430 50%, #241a3e); }
+body[data-theme="bismuth"] .pedal.amp .panel {
+  background: linear-gradient(160deg, rgba(243,208,140,0.16), rgba(167,124,255,0.18) 45%, rgba(90,140,255,0.16)), #120d1e;
+  box-shadow: inset 0 1px 0 rgba(255,236,190,0.4), inset 0 -2px 4px rgba(0,0,0,0.5), 0 0 0 2px #f3d08c, 0 0 0 4px #120d1e, 0 0 0 5px #a77cff, 0 0 0 6px #000; }
+body[data-theme="bismuth"] .pedal.amp .pname { background: linear-gradient(180deg, #fff6dc, #f3d08c 60%, #c99a4a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+body[data-theme="bismuth"] .pedal.amp .chan button { color: var(--ink); background: rgba(255,255,255,0.06); border-color: rgba(243,208,140,0.35); }
+body[data-theme="bismuth"] .pedal.amp .chan button.sel { background: var(--gold); color: #1a1226; box-shadow: 0 0 8px var(--gold); }
+body[data-theme="bismuth"] .pedal.amp .knob .track { stroke: rgba(0,0,0,0.5); }
+body[data-theme="bismuth"] .pedal.amp .knob .val { stroke: var(--gold); filter: drop-shadow(0 0 2px var(--gold)); }
+body[data-theme="bismuth"] .pedal.amp .knob .ptr { stroke: #fff6dc; }
+body[data-theme="bismuth"] .pedal.amp .knob .kv { color: var(--gold); background: #120d1e; }
+body[data-theme="bismuth"] .pedal.amp .tubes i { border-radius: 2px; background: rgba(199,146,255,0.12); }
+body[data-theme="bismuth"] .pedal.amp.on .tubes i { background: linear-gradient(#fff1c9, #c792ff 60%, rgba(90,140,255,0.4)); box-shadow: 0 0 8px rgba(199,146,255,0.8), inset 0 0 0 1px rgba(0,0,0,0.3); }
+body[data-theme="bismuth"] .pedal.amp .ampfoot .fslab { color: var(--gold); }
+
+/* side panel, drawer, overlays */
+body[data-theme="bismuth"] .side { background: linear-gradient(#141020, #0b0913); box-shadow: inset 1px 0 0 #2c2440; }
+body[data-theme="bismuth"] .rprog { stroke: var(--gold); filter: drop-shadow(0 0 4px var(--gold)); }
+body[data-theme="bismuth"] .looper.odub .rprog { stroke: var(--brain); filter: drop-shadow(0 0 4px var(--brain)); }
+body[data-theme="bismuth"] .rtrack { stroke: #221a33; }
+body[data-theme="bismuth"] .lhead #lLabel { color: var(--gold); font-family: "Michroma", var(--disp); font-weight: 400; }
+body[data-theme="bismuth"] button, body[data-theme="bismuth"] .btn { background: #18132a; border-color: var(--line); }
+body[data-theme="bismuth"] select { background: #120e1f; }
+.introbox { max-width: 580px; }
+.overlay#intro { overflow-y: auto; align-items: safe center; }
+.introbox p { margin: 6px 0; font-size: 13px; }
+body[data-theme="bismuth"] { --panel: #120e1c; }
+body[data-theme="bismuth"] .overlay { background: radial-gradient(ellipse at center, rgba(28,16,44,0.95), rgba(0,0,0,0.97)); }
+body[data-theme="bismuth"] .drawer h2 { color: var(--gold); }
+body[data-theme="bismuth"] .startbtn { background: linear-gradient(135deg, #f3d08c, #c792ff 55%, #5a8cff); color: #140c22; border-color: #000; }
+body[data-theme="bismuth"] .pedal.output { width: 150px; }

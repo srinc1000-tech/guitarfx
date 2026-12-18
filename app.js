@@ -58,6 +58,44 @@ const MODULES = [
 ];
 
 const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
+// ------------------------------------------------------------------ themes
+// Spaux Brain = the original lab names above. Digital Bismuth Fuzz renames modules (same sound, new look).
+const THEMES = {
+  brain:   { brand: 'Spaux <b>Brain</b>', title: 'Spaux Brain', loop: 'Thought Loop', color: '#07090c' },
+  bismuth: { brand: 'Digital Bismuth <b>Fuzz</b>', title: 'Digital Bismuth Fuzz', loop: 'Crystal Loop', color: '#07060c',
+    mods: {
+      jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
+      drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
+      cab:    { name: 'Hopper Cabinet', sub: 'speaker cabinet' },
+      chorus: { name: 'Prism Split',    sub: 'chorus' },
+      delay:  { name: 'Echo Lattice',   sub: 'delay' },
+      reverb: { name: 'Oxide Cavern',   sub: 'reverb' },
+      output: { name: 'Emitter',        sub: 'output' },
+      amp:    { name: 'Crystal Stack',  sub: 'amplifier' },
+    } },
+};
+let theme = store.get('gfx.theme', 'brain') === 'bismuth' ? 'bismuth' : 'brain';
+function applyTheme(t) {
+  theme = t === 'bismuth' ? 'bismuth' : 'brain';
+  store.set('gfx.theme', theme);
+  const T = THEMES[theme];
+  document.body.dataset.theme = theme;
+  document.title = T.title;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', T.color);
+  document.querySelectorAll('.brand .bname').forEach((e) => { e.innerHTML = T.brand; });
+  for (const m of MODULES) {
+    if (!m.$) continue;
+    const o = (T.mods && T.mods[m.id]) || {};
+    m.$.name.textContent = o.name || m.name;
+    m.$.sub.textContent = o.sub || m.sub;
+    m.$.fs.textContent = o.fs || m.fsLabel || 'Engage';
+    for (const c of m.controls) if (c.$kl) c.$kl.textContent = (o.k && o.k[c.k]) || c.label;
+  }
+  LOOP_LABEL.empty = T.loop; if (typeof updateLooper === 'function' && $('lLabel')) updateLooper(loopInfo);
+  document.querySelectorAll('[data-pick-theme]').forEach((b) => b.classList.toggle('sel', b.dataset.pickTheme === theme));
+  if (typeof Holo !== 'undefined') { Holo.setTheme(theme); const hc = $('hCap'); if (hc) hc.value = theme === 'bismuth' ? Holo.S.caption2 : Holo.S.caption; }
+}
+
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 
 // ---- knob: drag up/down (or scroll wheel) to turn, double-tap to reset
@@ -138,6 +176,32 @@ const JAR_SVG = `<svg class="jarart" viewBox="0 0 140 160" aria-hidden="true">
   <rect x="80" y="141" width="30" height="8" rx="2" fill="#0b0f11"/>
 </svg>`;
 
+// Digital Bismuth Fuzz input module art: an isometric hopper crystal with stepped spiral faces
+const CRYSTAL_SVG = (() => {
+  const face = (pts, n, cols, cls) => { // nested, shrinking copies of a parallelogram face = hopper steps
+    const [a, b, c, d] = pts, cx = (a[0] + c[0]) / 2, cy = (a[1] + c[1]) / 2;
+    let out = '';
+    for (let i = 0; i < n; i++) {
+      const k = 1 - i / (n + 0.6), P = (p) => `${(cx + (p[0] - cx) * k).toFixed(1)},${(cy + (p[1] - cy) * k).toFixed(1)}`;
+      out += `<polygon class="${cls}" points="${P(a)} ${P(b)} ${P(c)} ${P(d)}" fill="${cols[i % cols.length]}" stroke="#1a1024" stroke-width="0.8"/>`;
+    }
+    return out;
+  };
+  const top = [[70, 18], [118, 42], [70, 66], [22, 42]], left = [[22, 42], [70, 66], [70, 128], [22, 104]], right = [[70, 66], [118, 42], [118, 104], [70, 128]];
+  return `<svg class="crystalart" viewBox="0 0 140 160" aria-hidden="true">
+  <defs><linearGradient id="bisgold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9b0"/><stop offset="1" stop-color="#c9963f"/></linearGradient></defs>
+  <g class="cglow">
+  ${face(top, 6, ['url(#bisgold)', '#d58bff', '#8f7bff', '#5fb4ff', '#9b6bff', '#ffd58a'], 'ct')}
+  ${face(left, 6, ['#e7c27a', '#b46cff', '#6f8dff', '#43c9ff', '#7d5cff', '#3a2a66'], 'cl')}
+  ${face(right, 6, ['#f0d08a', '#ff8fd4', '#a879ff', '#5aa8ff', '#47e0d0', '#2c2350'], 'cr')}
+  </g>
+  <g class="glint" fill="#fff"><path d="M101 40 l2 -7 l2 7 l7 2 l-7 2 l-2 7 l-2 -7 l-7 -2z"/></g>
+  <rect x="20" y="136" width="100" height="18" rx="2" fill="#1d1628"/>
+  <circle cx="40" cy="145" r="3" fill="#ffd58a"/><circle cx="52" cy="145" r="3" fill="#c792ff"/><circle cx="64" cy="145" r="3" fill="#6fc8ff"/>
+  <rect x="80" y="141" width="30" height="8" rx="1" fill="#0b0810"/>
+</svg>`;
+})();
+
 function buildBoard() {
   const board = $('board');
   for (const m of MODULES) {
@@ -145,9 +209,10 @@ function buildBoard() {
     const isAmp = m.id === 'amp';
     const host = isAmp ? el('div', 'panel') : p;
     const head = el('div', 'phead', `<i class="led"></i><div class="pname">${m.name}</div><div class="psub">${m.sub}</div>`);
+    m.$ = { name: head.querySelector('.pname'), sub: head.querySelector('.psub') };
     if (isAmp) { host.appendChild(head); host.appendChild(el('div', 'tubes', '<i></i><i></i><i></i><i></i>')); p.appendChild(host); }
     else p.appendChild(head);
-    if (m.art === 'jar') p.appendChild(el('div', '', JAR_SVG).firstElementChild);
+    if (m.art === 'jar') { p.appendChild(el('div', '', JAR_SVG).firstElementChild); p.appendChild(el('div', '', CRYSTAL_SVG).firstElementChild); }
     if (m.art === 'cone') p.appendChild(el('div', 'cone', '<i></i>'));
     if (m.art === 'antenna') p.insertBefore(el('div', 'antenna'), head);
     if (m.chan) {
@@ -170,12 +235,12 @@ function buildBoard() {
     if (m.controls.length) {
       const cols = m.cols || (m.controls.length === 1 ? 1 : 2);
       const grid = el('div', 'knobs k' + cols);
-      m.controls.forEach((c) => grid.appendChild(makeKnob(c)));
+      m.controls.forEach((c) => { const k = makeKnob(c); c.$kl = k.querySelector('.kl'); grid.appendChild(k); });
       host.appendChild(grid);
     }
     // footswitch
     const fs = el('button', 'fs'); fs.setAttribute('aria-label', (m.fsLabel || m.name) + ' on/off');
-    const lab = el('div', 'fslab', m.fsLabel || 'Engage');
+    const lab = el('div', 'fslab', m.fsLabel || 'Engage'); m.$.fs = lab;
     const apply = (v) => p.classList.toggle('on', !!v);
     fs.addEventListener('click', () => { const v = !params[m.toggle]; setParam(m.toggle, v); apply(v); if (navigator.vibrate) navigator.vibrate(12); });
     bound.push({ k: m.toggle, apply });
@@ -447,7 +512,7 @@ function onMeter(m) {
 }
 
 // ------------------------------------------------------------------ looper UI
-const LOOP_LABEL = { empty: 'Thought Loop', rec: 'Recording', play: 'Looping', odub: 'Overdub', stop: 'Paused' };
+const LOOP_LABEL = { empty: THEMES[theme].loop, rec: 'Recording', play: 'Looping', odub: 'Overdub', stop: 'Paused' };
 const MAIN_LABEL = { empty: 'REC', rec: 'PLAY', play: 'DUB', odub: 'PLAY', stop: 'PLAY' };
 function updateLooper(l) {
   loopInfo = l;
@@ -597,7 +662,8 @@ function init() {
   $('btnMenu').addEventListener('click', () => openDrawer(true));
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
-  $('btnStart').addEventListener('click', startAudio);
+  $('btnStart').addEventListener('click', () => { Holo.primeVideo(); startAudio(); });
+  document.querySelectorAll('[data-pick-theme]').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.pickTheme)));
   // hologram settings
   Holo.init();
   const hs = Holo.S, pctTxt = (v) => Math.round(v * 100) + '%';
@@ -608,9 +674,9 @@ function init() {
   });
   $('hIntro').checked = hs.intro !== false;
   $('hIntro').addEventListener('change', (e) => { hs.intro = e.target.checked; Holo.save(); });
-  $('hCapOn').checked = hs.showCaption; $('hCap').value = hs.caption;
+  $('hCapOn').checked = hs.showCaption; applyTheme(theme);
   $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });
-  $('hCap').addEventListener('input', (e) => { hs.caption = e.target.value; Holo.save(); });
+  $('hCap').addEventListener('input', (e) => { hs[theme === 'bismuth' ? 'caption2' : 'caption'] = e.target.value; Holo.save(); });
   $('hAuto').addEventListener('change', (e) => { hs.auto = e.target.checked; Holo.save(); Holo.update(); });
   $('hMirror').addEventListener('change', (e) => { hs.mirror = e.target.checked; Holo.save(); Holo.applyTransform(); });
   $('hFlip').addEventListener('change', (e) => { hs.flip = e.target.checked; Holo.save(); Holo.applyTransform(); });
