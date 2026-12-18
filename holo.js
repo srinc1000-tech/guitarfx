@@ -51,7 +51,7 @@ const Holo = (() => {
       P.push({ x: Math.cos(a) * rad, y: -0.3 - t * 0.36, z: -0.2 - t * 0.08 + Math.sin(a) * rad, r: 2, ph: rnd() * 6.28 });
     }
   })();
-  const EXT = (() => { // projected bounds over a full turn and the tilt wobble
+  let EXT = (() => { // projected bounds over a full turn and the tilt wobble
     let top = -9, bot = 9, wid = 0;
     for (let k = 0; k < 36; k++) {
       const an = (k / 36) * Math.PI * 2, c = Math.cos(an), s2 = Math.sin(an);
@@ -238,11 +238,130 @@ const Holo = (() => {
     g.globalAlpha = prevA;
   }
 
+
+  // ------------------------------------------------------------------ real brain (GPU)
+  // 72,000 points sampled from the MNI ICBM152 average brain surface (an average of 152 adults' MRI scans).
+  // ICBM152: Copyright (C) 1993-2009 Louis Collins, McConnell Brain Imaging Centre,
+  // Montreal Neurological Institute, McGill University. Used under its permissive license.
+  const GLB = { ready: false, failed: false, cv: null, gl: null, n: 0, pos: null };
+  (function initGL() {
+    try {
+      const cv = document.createElement('canvas');
+      const gl = cv.getContext('webgl', { alpha: false, antialias: false, depth: true, premultipliedAlpha: false });
+      if (!gl) { GLB.failed = true; return; }
+      GLB.cv = cv; GLB.gl = gl;
+      const VS = `
+        attribute vec3 aPos; attribute vec3 aNrm; attribute float aFold;
+        uniform float uCa, uSa, uCt, uSt, uScale, uPt, uLevel, uGlow, uTime, uSparkle;
+        uniform vec2 uCenter, uRes;
+        uniform vec4 uPulse[6]; uniform float uAmp[6];
+        varying vec3 vCol; varying float vA;
+        void main() {
+          float x1 = aPos.x * uCa + aPos.z * uSa, z1 = -aPos.x * uSa + aPos.z * uCa;
+          float y2 = aPos.y * uCt - z1 * uSt, z2 = aPos.y * uSt + z1 * uCt;
+          float nz1 = -aNrm.x * uSa + aNrm.z * uCa;
+          float ny2 = aNrm.y * uCt - nz1 * uSt, nz2 = aNrm.y * uSt + nz1 * uCt;
+          float f = 3.0 / (3.0 + z2);
+          vec2 s = vec2(uCenter.x + x1 * f * uScale, uCenter.y - y2 * f * uScale);
+          gl_Position = vec4(s.x / uRes.x * 2.0 - 1.0, 1.0 - s.y / uRes.y * 2.0, z2 / 1.7, 1.0);
+          float rim = pow(clamp(1.0 - abs(nz2), 0.0, 1.0), 2.2);
+          float diff = clamp(0.55 * (-nz2) + 0.45 * ny2, 0.0, 1.0);
+          float a = (0.15 + 0.55 * diff + 0.9 * rim) * (1.0 - 0.75 * aFold);
+          a = pow(clamp(a, 0.0, 1.2), 0.8) * (1.15 + 0.6 * uLevel);
+          a += 0.12 * uSparkle * sin(uTime * 3.0 + dot(aPos, vec3(91.7, 47.3, 63.1)));
+          float fire = 0.0;
+          for (int i = 0; i < 6; i++) {
+            float d = length(aPos - uPulse[i].xyz) - uPulse[i].w;
+            fire = max(fire, uAmp[i] * clamp(1.0 - abs(d) / 0.09, 0.0, 1.0));
+          }
+          fire = clamp(fire, 0.0, 1.0);
+          vec3 teal = vec3(0.204, 0.941, 0.784), pink = vec3(1.0, 0.47, 0.745);
+          vCol = mix(teal * a, pink * min(1.0, a + fire), fire);
+          vA = uGlow > 0.5 ? 0.05 + 0.25 * fire : 1.0;
+          gl_PointSize = uPt * f * (1.0 + 0.6 * fire) * (uGlow > 0.5 ? 3.6 : 1.0);
+        }`;
+      const FS = `
+        precision mediump float;
+        varying vec3 vCol; varying float vA; uniform highp float uGlow;
+        void main() {
+          vec2 c = gl_PointCoord - 0.5; float r = length(c);
+          if (r > 0.5) discard;
+          if (uGlow > 0.5) { float k = 1.0 - 2.0 * r; gl_FragColor = vec4(vCol * vA * k * k, 1.0); }
+          else gl_FragColor = vec4(vCol, 1.0);
+        }`;
+      const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o);
+        if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      GLB.prog = prog;
+      GLB.u = {};
+      for (const k of ['uCa', 'uSa', 'uCt', 'uSt', 'uScale', 'uPt', 'uLevel', 'uGlow', 'uTime', 'uSparkle', 'uCenter', 'uRes', 'uPulse', 'uAmp'])
+        GLB.u[k] = gl.getUniformLocation(prog, k);
+      fetch('brain.bin').then((r) => { if (!r.ok) throw new Error('brain.bin ' + r.status); return r.arrayBuffer(); }).then((buf) => {
+        const n = Math.floor(buf.byteLength / 10), dv = new DataView(buf), pos = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = dv.getInt16(i * 10 + k * 2, true) / 32767;
+        const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+        const at = (name, size, type, norm, off) => { const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, type, norm, 10, off); };
+        gl.useProgram(prog);
+        at('aPos', 3, gl.SHORT, true, 0); at('aNrm', 3, gl.BYTE, true, 6); at('aFold', 1, gl.UNSIGNED_BYTE, true, 9);
+        GLB.n = n; GLB.pos = pos;
+        // layout bounds for this brain
+        let top = -9, bot = 9, wid = 0;
+        for (let k = 0; k < 24; k++) {
+          const an = (k / 24) * Math.PI * 2, c = Math.cos(an), s2 = Math.sin(an);
+          for (const tl of [0.27, 0.37]) {
+            const ct = Math.cos(tl), st = Math.sin(tl);
+            for (let i = 0; i < n; i += 7) {
+              const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+              const x1 = x * c + z * s2, z1 = -x * s2 + z * c, y2 = y * ct - z1 * st, z2 = y * st + z1 * ct, f = 3 / (3 + z2);
+              top = Math.max(top, y2 * f); bot = Math.min(bot, y2 * f); wid = Math.max(wid, Math.abs(x1 * f));
+            }
+          }
+        }
+        EXT = { top, bot, wid };
+        GLB.ready = true;
+      }).catch((e) => { console.warn('real brain unavailable, using drawn brain', e); GLB.failed = true; });
+    } catch (e) { console.warn('WebGL brain off:', e); GLB.failed = true; }
+  })();
+
+  function drawBrainGL(W, H, cx, cy, scale, ca, sa, ct, st, t, quality) {
+    const gl = GLB.gl, cv = GLB.cv;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(GLB.prog);
+    const u = GLB.u;
+    gl.uniform1f(u.uCa, ca); gl.uniform1f(u.uSa, sa); gl.uniform1f(u.uCt, ct); gl.uniform1f(u.uSt, st);
+    gl.uniform1f(u.uScale, scale); gl.uniform2f(u.uCenter, cx, cy); gl.uniform2f(u.uRes, W, H);
+    gl.uniform1f(u.uPt, Math.max(2.5, H / 250)); gl.uniform1f(u.uLevel, level);
+    gl.uniform1f(u.uTime, t / 1000); gl.uniform1f(u.uSparkle, high * S.react);
+    const pv = new Float32Array(24), am = new Float32Array(6);
+    pulses.forEach((pu, i) => {
+      if (i >= 6) return;
+      const o = pu.o % GLB.n;
+      pv[i * 4] = GLB.pos[o * 3]; pv[i * 4 + 1] = GLB.pos[o * 3 + 1]; pv[i * 4 + 2] = GLB.pos[o * 3 + 2]; pv[i * 4 + 3] = pu.t * 2.0;
+      am[i] = pu.s * (1 - pu.t / 1.2) * (0.5 + S.react);
+    });
+    gl.uniform4fv(u.uPulse, pv); gl.uniform1fv(u.uAmp, am);
+    // soft glow pass (additive, no depth), then the solid surface
+    // points were randomly sampled, so drawing the first part of the list thins the cloud evenly
+    const count = quality < 1 ? Math.floor(GLB.n * 0.6) : GLB.n;
+    if (quality >= 1) {
+      gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.uniform1f(u.uGlow, 1); gl.drawArrays(gl.POINTS, 0, count);
+    }
+    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.uniform1f(u.uGlow, 0); gl.drawArrays(gl.POINTS, 0, count);
+  }
+
   // ------------------------------------------------------------------ setup
   function init() {
     wrap = document.getElementById('holo');
     canvas = document.getElementById('holoCanvas');
-    ctx2d = canvas.getContext('2d', { alpha: false });
+    ctx2d = canvas.getContext('2d');
+    if (GLB.cv) { GLB.cv.className = 'holoGL'; GLB.cv.style.opacity = '0'; wrap.insertBefore(GLB.cv, canvas); }
     wrap.addEventListener('click', () => { if (preview) setPreview(false); });
     window.addEventListener('resize', resize);
     window.addEventListener('devicemotion', onMotion);
@@ -259,7 +378,7 @@ const Holo = (() => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
   }
-  function applyTransform() { if (canvas) canvas.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flip ? -1 : 1})`; }
+  function applyTransform() { if (wrap) wrap.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flip ? -1 : 1})`; }
 
   // ------------------------------------------------------------------ face-down detection
   // Android Chrome: accelerationIncludingGravity.z is about +9.8 face up, -9.8 face down.
@@ -307,7 +426,7 @@ const Holo = (() => {
     // picked-note transient -> neural firing wave
     pulseCooldown -= dt;
     if (level > 0.06 && level > prevLevel * 1.35 + 0.02 && pulseCooldown <= 0) {
-      pulses.push({ o: (Math.random() * 4200) | 0, t: 0, s: 0.6 + level });
+      pulses.push({ o: (Math.random() * (GLB.ready ? GLB.n : 4200)) | 0, t: 0, s: 0.6 + level });
       if (pulses.length > 6) pulses.shift();
       pulseCooldown = 0.09;
     }
@@ -340,7 +459,8 @@ const Holo = (() => {
     const g = ctx2d;
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
-    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    if (GLB.ready) g.clearRect(0, 0, W, H); // GPU brain shows through from the layer underneath
+    else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
 
     // bismuth intro for 5 s, then the brain fades in
     const it = (t - showStart) / 1000, INTRO = 5;
@@ -349,7 +469,7 @@ const Holo = (() => {
       const bisA = Math.min(1, it / 0.5) * Math.min(1, Math.max(0, (INTRO - it) / 0.7));
       if (bisReady) drawBismuthPhoto(g, W, H, t, it, bisA); else drawBismuth(g, W, H, t, bisA);
       brainA = Math.max(0, Math.min(1, (it - (INTRO - 0.5)) / 0.8));
-      if (brainA <= 0) return;
+      if (brainA <= 0) { if (GLB.cv) GLB.cv.style.opacity = '0'; return; }
     } else if (S.intro && it < INTRO + 0.9) {
       brainA = Math.min(1, (it - (INTRO - 0.5)) / 0.8);
     }
@@ -381,6 +501,11 @@ const Holo = (() => {
 
     // firing waves
     for (let i = pulses.length - 1; i >= 0; i--) { pulses[i].t += dt; if (pulses[i].t > 1.2) pulses.splice(i, 1); }
+    if (GLB.ready) {
+      if (avgDt > 0.028) GLB.q = 0; else if (avgDt < 0.019) GLB.q = 1;
+      drawBrainGL(W, H, cx, cy, scale, ca, sa, ct, st, t, GLB.forceQ ?? GLB.q ?? 1);
+      GLB.cv.style.opacity = brainA.toFixed(3);
+    } else {
     for (let i = 0; i < fire.length; i++) fire[i] *= 0.9;
     for (const pu of pulses) {
       const o = P[pu.o], rad = pu.t * 2.2, amp = pu.s * (1 - pu.t / 1.2) * (0.5 + S.react);
@@ -429,6 +554,7 @@ const Holo = (() => {
         g.fill();
       }
     }
+    } // end drawn-brain fallback
 
     // caption
     if (cap) {
@@ -455,7 +581,7 @@ const Holo = (() => {
   }
 
   return {
-    S, init, attachAudio, attachExternal, setPreview, update, applyTransform, save,
+    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save,
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
   };
