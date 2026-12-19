@@ -5,7 +5,7 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, footCap: 'Damn It Jim!' };
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
@@ -455,7 +455,8 @@ const Holo = (() => {
     readAudio(dt);
 
     const W = canvas.width, H = canvas.height, cx = W / 2;
-    const cap = S.showCaption && (mode === 'bismuth' ? (S.caption2 || '') : S.caption).trim().toUpperCase();
+    const flashing = flashText && t < flashUntil;
+    const cap = flashing ? flashText : S.showCaption && (mode === 'bismuth' ? (S.caption2 || '') : S.caption).trim().toUpperCase();
     const capH = cap ? H * 0.14 : 0;              // band reserved for the caption
     const avail = H - capH, pad = H * 0.015;
     const base = Math.min((avail - 2 * pad) / (EXT.top - EXT.bot) / 1.04, (W * 0.98) / (2 * EXT.wid)); // largest that fits, with room to pulse
@@ -471,7 +472,7 @@ const Holo = (() => {
     if (GLB.ready) g.clearRect(0, 0, W, H); // GPU brain shows through from the layer underneath
     else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
 
-    const it = (t - showStart) / 1000, INTRO = 5;
+    const it = (t - showStart) / 1000;
     if (mode === 'bismuth') {
       // Digital Bismuth Fuzz: the crystal is the hologram, reacting to the playing
       if (GLB.cv) GLB.cv.style.opacity = '0';
@@ -486,16 +487,8 @@ const Holo = (() => {
       scan(g, W, H, t);
       return;
     }
-    // Spaux Brain: bismuth crystal for 5 s, then the brain fades in
-    let brainA = 1;
-    if (S.intro && it < INTRO + 0.1) {
-      const bisA = Math.min(1, it / 0.5) * Math.min(1, Math.max(0, (INTRO - it) / 0.7));
-      if (!drawCrystal(g, W, H, t, bisA, W, H * 0.92, H / 2)) drawBismuth(g, W, H, t, bisA);
-      brainA = Math.max(0, Math.min(1, (it - (INTRO - 0.5)) / 0.8));
-      if (brainA <= 0) { if (GLB.cv) GLB.cv.style.opacity = '0'; return; }
-    } else if (S.intro && it < INTRO + 0.9) {
-      brainA = Math.min(1, (it - (INTRO - 0.5)) / 0.8);
-    }
+    // Spaux Brain: the brain fades in
+    const brainA = Math.min(1, it / 0.6);
     g.globalAlpha = brainA;
 
     // glow halo behind the brain
@@ -606,10 +599,13 @@ const Holo = (() => {
     const step = Math.max(3, Math.round(H / 200)), off = Math.floor((t / 40) % step);
     for (let y = off; y < H; y += step) g.fillRect(0, y, W, 1);
   }
+  // briefly replace the caption (e.g. when a footswitch is pressed)
+  let flashText = '', flashUntil = 0;
+  function flash(text, ms = 3000) { text = String(text || '').trim(); if (!text) return; flashText = text.toUpperCase(); flashUntil = performance.now() + ms; }
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
+    S, GLB, flash, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },

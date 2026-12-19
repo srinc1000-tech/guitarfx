@@ -484,6 +484,11 @@ const keyName = (k) => {
 function saveFoot() { store.set('gfx.foot', footMap); store.set('gfx.footCC', footCC); renderFootList(); }
 function footIn(ev) {
   if (footLearnState) { learnFeed(ev); return; }
+  // any footswitch press flashes the hologram caption (releases of momentary switches don't count)
+  if (!(ev.kind === 'cc' && ev.val === 0) && typeof Holo !== 'undefined') {
+    const now = performance.now();
+    if (now - (footLast['holo'] || 0) > 90) { footLast['holo'] = now; Holo.flash(Holo.S.footCap == null ? 'Damn It Jim!' : Holo.S.footCap, 3000); }
+  }
   const a = footMap[ev.key];
   if (!a) return;
   if (ev.kind === 'cc' && footCC[ev.key] === 'm' && ev.val === 0) return; // footswitch released
@@ -1047,8 +1052,8 @@ function init() {
     $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
     $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
   });
-  $('hIntro').checked = hs.intro !== false;
-  $('hIntro').addEventListener('change', (e) => { hs.intro = e.target.checked; Holo.save(); });
+  $('hFootCap').value = hs.footCap == null ? 'Damn It Jim!' : hs.footCap;
+  $('hFootCap').addEventListener('input', (e) => { hs.footCap = e.target.value; Holo.save(); });
   $('hCapOn').checked = hs.showCaption; applyTheme(theme);
   $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });
   $('hCap').addEventListener('input', (e) => { hs[theme === 'bismuth' ? 'caption2' : 'caption'] = e.target.value; Holo.save(); });

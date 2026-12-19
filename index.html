@@ -117,9 +117,10 @@
     <div class="ctl"><label>Size <output id="hSizeOut"></output></label><input type="range" id="hSize" min="0.4" max="1.15" step="0.01"></div>
     <div class="ctl"><label>Spin speed <output id="hSpinOut"></output></label><input type="range" id="hSpin" min="0" max="1" step="0.01"></div>
     <div class="ctl"><label>Sound reaction <output id="hReactOut"></output></label><input type="range" id="hReact" min="0" max="1" step="0.01"></div>
-    <label class="chk"><input type="checkbox" id="hIntro"> Spaux Brain: show the bismuth crystal for 5 seconds before the brain</label>
     <label class="chk"><input type="checkbox" id="hCapOn"> Show a caption under the hologram</label>
     <input type="text" id="hCap" maxlength="40" placeholder="Caption for this theme (shown in capitals)" style="width:100%;margin-top:8px;background:#141a21;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
+    <label class="dim small" for="hFootCap" style="display:block;margin-top:10px">Caption for a few seconds when a foot pedal button is pressed (leave empty for none)</label>
+    <input type="text" id="hFootCap" maxlength="40" placeholder="Damn It Jim!" style="width:100%;margin-top:4px;background:#141a21;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
     <button id="hPreview" style="margin-top:10px">Preview hologram (tap to exit)</button>
   </section>
   <section>
