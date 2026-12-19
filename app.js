@@ -35,11 +35,6 @@ const MODULES = [
   { id: 'jar', name: 'The Jar', sub: 'input · noise gate', toggle: 'gateOn', fsLabel: 'Synapse gate', art: 'jar', controls: [
     { k: 'inputGain', label: 'Brain stem', ...db(-12, 24) },
     { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
-  { id: 'pitch', name: 'Pitch Lobe', sub: 'vocal pitch correct', toggle: 'pcOn', art: 'notescreen',
-    select: { k: 'pcKey', options: ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'].map((n, i) => [i, 'Key of ' + n]) },
-    chan: { k: 'pcScale', options: ['All', 'Major', 'Minor'], hint: ['snap to every note', 'snap to the major scale of the key', 'snap to the minor scale of the key'] }, controls: [
-    { k: 'pcSpeed', label: 'Speed', min: 0, max: 1, step: 0.01, fmt: (v) => (v < 0.02 ? 'Robot' : Math.round(300 * v * v) + ' ms') },
-    { k: 'pcMix', label: 'Blend', ...pct }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
   { id: 'flanger', name: 'Mind Warp', sub: 'flanger', toggle: 'flangerOn', controls: [
@@ -64,6 +59,11 @@ const MODULES = [
     { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
     { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct },
     { k: 'master', label: 'Master', ...db(-24, 6) }] },
+  { id: 'pitch', name: 'Pitch Lobe', sub: 'vocal pitch correct', toggle: 'pcOn', art: 'notescreen',
+    select: { k: 'pcKey', options: ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'].map((n, i) => [i, 'Key of ' + n]) },
+    chan: { k: 'pcScale', options: ['All', 'Major', 'Minor'], hint: ['snap to every note', 'snap to the major scale of the key', 'snap to the minor scale of the key'] }, controls: [
+    { k: 'pcSpeed', label: 'Speed', min: 0, max: 1, step: 0.01, fmt: (v) => (v < 0.02 ? 'Robot' : Math.round(300 * v * v) + ' ms') },
+    { k: 'pcMix', label: 'Blend', ...pct }] },
 ];
 
 const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
