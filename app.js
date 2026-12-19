@@ -1029,7 +1029,7 @@ function init() {
   $('selDevice').addEventListener('change', (e) => changeDevice(e.target.value));
   $('selPreset').addEventListener('change', (e) => e.target.value && loadPreset(e.target.value));
   $('btnSavePreset').addEventListener('click', savePreset);
-  const openDrawer = (o) => { $('drawer').classList.toggle('open', o); $('scrim').hidden = !o; $('drawer').setAttribute('aria-hidden', String(!o)); };
+  const openDrawer = (o) => { if (!o && document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('drawer').classList.toggle('open', o); $('scrim').hidden = !o; $('drawer').setAttribute('aria-hidden', String(!o)); };
   $('btnMenu').addEventListener('click', () => { updateAudioStatus(); openDrawer(true); });
   $('drawerClose').addEventListener('click', () => openDrawer(false));
   $('scrim').addEventListener('click', () => openDrawer(false));
@@ -1057,6 +1057,12 @@ function init() {
   $('hCapOn').checked = hs.showCaption; applyTheme(theme);
   $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });
   $('hCap').addEventListener('input', (e) => { hs[theme === 'bismuth' ? 'caption2' : 'caption'] = e.target.value; Holo.save(); });
+  if (window.NativeAudio && NativeAudio.setMaxBrightness) {
+    $('maxBrightRow').hidden = false;
+    $('maxBright').checked = store.get('gfx.maxBright', true);
+    $('maxBright').addEventListener('change', (e) => { store.set('gfx.maxBright', e.target.checked); NativeAudio.setMaxBrightness(e.target.checked); });
+    NativeAudio.setMaxBrightness($('maxBright').checked);
+  }
   $('hAuto').addEventListener('change', (e) => { hs.auto = e.target.checked; Holo.save(); Holo.update(); });
   $('hMirror').addEventListener('change', (e) => { hs.mirror = e.target.checked; Holo.save(); Holo.applyTransform(); });
   $('hFlip').addEventListener('change', (e) => { hs.flip = e.target.checked; Holo.save(); Holo.applyTransform(); });

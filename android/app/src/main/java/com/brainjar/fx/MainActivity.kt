@@ -5,6 +5,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -34,11 +39,36 @@ class MainActivity : Activity() {
     private var wantAudio = false
     private lateinit var billing: Billing
     private lateinit var foot: FootMidi
+    private var sensors: SensorManager? = null
+    private var accel: Sensor? = null
+    private var lastMotion = 0L
+    /** Face-down detection for the hologram: the accelerometer's z axis, ~20 times a second. */
+    private val motion = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastMotion < 50) return
+            lastMotion = now
+            val z = e.values[2]
+            if (z.isNaN()) return
+            web.evaluateJavascript("window.Holo && Holo.nativeMotion && Holo.nativeMotion($z)", null)
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+    private var maxBright = true
+    private fun applyBrightness() {
+        val lp = window.attributes
+        lp.screenBrightness = if (maxBright) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        maxBright = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("maxBright", true)
+        applyBrightness()
+        sensors = getSystemService(SENSOR_SERVICE) as? SensorManager
+        accel = sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         hideSystemBars()
 
         val loader = WebViewAssetLoader.Builder()
@@ -85,9 +115,10 @@ class MainActivity : Activity() {
     override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
-    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop() }
+    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion) }
     override fun onStart() {
         super.onStart(); if (wantAudio) NativeEngine.start()
+        accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
         if (::billing.isInitialized) billing.refresh() // a pending payment may have gone through
     }
 
@@ -130,6 +161,13 @@ class MainActivity : Activity() {
 
         // ---- foot controller (USB / Bluetooth MIDI)
         @JavascriptInterface fun footStatus(): String = foot.statusJson()
+        @JavascriptInterface fun setMaxBrightness(on: Boolean) {
+            runOnUiThread {
+                maxBright = on
+                getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("maxBright", on).apply()
+                applyBrightness()
+            }
+        }
         @JavascriptInterface fun footConnect() { runOnUiThread { foot.connect() } }
         @JavascriptInterface fun footConnectTo(address: String) { runOnUiThread { foot.connectTo(address) } }
 

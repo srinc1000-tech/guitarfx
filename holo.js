@@ -364,7 +364,7 @@ const Holo = (() => {
     if (GLB.cv) { GLB.cv.className = 'holoGL'; GLB.cv.style.opacity = '0'; wrap.insertBefore(GLB.cv, canvas); }
     wrap.addEventListener('click', () => { if (preview) setPreview(false); });
     window.addEventListener('resize', resize);
-    window.addEventListener('devicemotion', onMotion);
+    window.addEventListener('devicemotion', (e) => { if (!nativeSensor) onMotion(e); });
     applyTransform();
     try { document.fonts.load('40px Michroma'); } catch {}
   }
@@ -384,6 +384,9 @@ const Holo = (() => {
   // Android Chrome: accelerationIncludingGravity.z is about +9.8 face up, -9.8 face down.
   const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const ZSIGN = IOS ? -1 : 1;
+  // Android app: the phone's accelerometer is read natively (WebView motion events can stop after the keyboard was used)
+  let nativeSensor = false;
+  function nativeMotion(z) { nativeSensor = true; onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); }
   let zs = 9.8, downSince = 0, upSince = 0;
   // iOS 13+: motion sensors need permission, asked from a tap
   function requestMotion() {
@@ -605,7 +608,7 @@ const Holo = (() => {
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, flash, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
+    S, GLB, flash, nativeMotion, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
