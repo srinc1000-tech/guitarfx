@@ -463,6 +463,18 @@ function versionTap() { // 7 quick taps on the version line = developer unlock o
   updateProUI(); enforceFree(); if (!isPro() && theme === 'bismuth') applyTheme('brain');
 }
 
+// ------------------------------------------------------------------ animal screensaver
+// When the phone is face down showing the hologram and nobody has played or pressed anything for a while,
+// the hologram changes to the Holo Zoo animals; any note, footswitch or tap brings the brain / crystal back.
+let lastAct = performance.now();
+function markActive() { lastAct = performance.now(); }
+addEventListener('pointerdown', markActive, true);
+setInterval(() => {
+  if (typeof Holo === 'undefined' || !Holo.setZoo) return;
+  const after = +(Holo.S.zooAfter ?? 60);
+  Holo.setZoo(Holo.showing && after > 0 && performance.now() - lastAct > after * 1000);
+}, 500);
+
 // ------------------------------------------------------------------ foot controller
 // Any MIDI footswitch (USB or Bluetooth, e.g. M-VAVE Chocolate) or a pedal in keyboard mode.
 // Nothing is hard-coded: each action learns whatever its footswitch sends.
@@ -483,6 +495,7 @@ const keyName = (k) => {
 };
 function saveFoot() { store.set('gfx.foot', footMap); store.set('gfx.footCC', footCC); renderFootList(); }
 function footIn(ev) {
+  markActive();
   if (footLearnState) { learnFeed(ev); return; }
   // any footswitch press flashes the hologram caption (releases of momentary switches don't count)
   if (!(ev.kind === 'cc' && ev.val === 0) && typeof Holo !== 'undefined') {
@@ -857,6 +870,7 @@ function onEngineMessage(e) {
   }
 }
 function onMeter(m) {
+  if ((m.inPeak || 0) > 0.06) markActive();   // playing keeps the animal screensaver away
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
   lastInLevel = Math.max(m.inPeak || 0, lastInLevel * 0.9);
   if (m.pcNote != null && params.pcOn) {
@@ -1055,6 +1069,9 @@ function init() {
     $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
     $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
   });
+  $('hZoo').value = String(hs.zooAfter ?? 60);
+  $('hZoo').addEventListener('change', (e) => { hs.zooAfter = +e.target.value; Holo.save(); if (hs.zooAfter > 0) Holo.ensureZoo(); });
+  if ((hs.zooAfter ?? 60) > 0) setTimeout(() => Holo.ensureZoo(), 4000);   // load the animals in the background, paused
   $('hFootCap').value = hs.footCap == null ? 'Damn It Jim!' : hs.footCap;
   $('hFootCap').addEventListener('input', (e) => { hs.footCap = e.target.value; Holo.save(); });
   $('hCapOn').checked = hs.showCaption; applyTheme(theme);

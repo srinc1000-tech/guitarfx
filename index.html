@@ -118,6 +118,8 @@
     <div class="ctl"><label>Sound reaction <output id="hReactOut"></output></label><input type="range" id="hReact" min="0" max="1" step="0.01"></div>
     <label class="chk"><input type="checkbox" id="hCapOn"> Show a caption under the hologram</label>
     <input type="text" id="hCap" maxlength="40" placeholder="Caption for this theme (shown in capitals)" style="width:100%;margin-top:8px;background:#141a21;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
+    <label class="dim small" for="hZoo" style="display:block;margin-top:10px">Animal screensaver: when nobody plays for a while, the hologram shows 3D animals instead</label>
+    <select id="hZoo" style="margin-top:4px"><option value="0">Off</option><option value="30">After 30 seconds</option><option value="60">After 1 minute</option><option value="120">After 2 minutes</option><option value="300">After 5 minutes</option></select>
     <label class="dim small" for="hFootCap" style="display:block;margin-top:10px">Caption for a few seconds when a foot pedal button is pressed (leave empty for none)</label>
     <input type="text" id="hFootCap" maxlength="40" placeholder="Damn It Jim!" style="width:100%;margin-top:4px;background:#141a21;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
     <button id="hPreview" style="margin-top:10px">Preview hologram (tap to exit)</button>

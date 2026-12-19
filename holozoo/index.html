@@ -38,6 +38,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -81,6 +82,16 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
+// ?embed=1: shown inside Loboto-Tone as the hologram screensaver. No options, no self-update; the app flips/mirrors it
+// and starts/stops it with postMessage({ zoo: true|false }).
+const EMBED = new URLSearchParams(location.search).has('embed');
+let paused = EMBED, pausedAt = 0, offset = 0;
+if (EMBED) addEventListener('message', (e) => {
+  if (!e.data || typeof e.data.zoo !== 'boolean') return;
+  const now = performance.now();
+  if (e.data.zoo && paused) { offset += now - pausedAt; paused = false; requestAnimationFrame(loop); }
+  else if (!e.data.zoo && !paused) { paused = true; pausedAt = now; }
+});
 const S = Object.assign({ flipV: false, mirror: false, auto: true, creature: 0, label: true }, JSON.parse(localStorage.getItem('holozoo3d') || '{}'));
 const save = () => localStorage.setItem('holozoo3d', JSON.stringify(S));
 
@@ -133,7 +144,7 @@ const pts = new THREE.Points(pgeo, new THREE.PointsMaterial({ color: 0x9ff6ff, s
 scene.add(pts);
 
 // ------------------------------------------------------------------ load creatures
-const loader = new GLTFLoader();
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const holder = new THREE.Group(); scene.add(holder);
 async function load(c) {
   const g = await loader.loadAsync('models/' + c.file);
@@ -166,7 +177,8 @@ const loaded = [];
 let ready = false;
 (async () => {
   for (const c of CREATURES) { try { loaded.push(await load(c)); } catch (e) { console.error(c.file, e); } }
-  document.getElementById('loading').remove(); ready = true; buildUI();
+  document.getElementById('loading').remove(); ready = true; if (!EMBED) buildUI();
+  if (EMBED) { document.querySelector('.scan').remove(); parent.postMessage({ zooReady: true }, '*'); }
 })();
 
 // ------------------------------------------------------------------ motion
@@ -219,11 +231,12 @@ function render(t) {
   const dist = Math.max(L.c.pad ? 4.0 : 3.2, L.h * 2.6, L.len * 1.9);
   camera.position.set(Math.sin(ca) * dist, ly + 0.75, Math.cos(ca) * dist);
   camera.lookAt(0, ly, 0);
-  renderer.domElement.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flipV ? -1 : 1})`;
+  if (!EMBED) renderer.domElement.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flipV ? -1 : 1})`;
+  else S.auto = true;
   document.getElementById('label').style.opacity = S.label ? 0.8 * fade : 0;
   composer.render();
 }
-function loop(now) { if (filmT === null) { render(Math.max(0, (now - t0) / 1000)); requestAnimationFrame(loop); } }
+function loop(now) { if (filmT === null && !paused) { render(Math.max(0, (now - t0 - offset) / 1000)); requestAnimationFrame(loop); } }
 requestAnimationFrame(loop);
 window.__film = (t) => { filmT = t; render(t); };
 window.__ready = () => ready;
@@ -251,7 +264,7 @@ const BOOT = performance.now();
 let myText = null, lastLoop = 0;
 const page = location.pathname.endsWith('/') ? location.pathname + 'index.html' : location.pathname;
 fetch(page + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()).then((x) => (myText = x)).catch(() => {});
-setInterval(() => {
+if (!EMBED) setInterval(() => {
   if (!ready || myText === null) return;
   const loopLen = S.auto ? Math.max(1, loaded.length) * CYCLE : 120;
   const loops = Math.floor((performance.now() - BOOT) / 1000 / loopLen);
@@ -284,13 +297,13 @@ function goFull() {
   }
 }
 let firstTap = true;
-addEventListener('pointerdown', () => {
+if (!EMBED) addEventListener('pointerdown', () => {
   if (firstTap) { firstTap = false; goFull(); return; }
   if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide');
 });
 let lock = null;
 async function wake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch {} }
-document.addEventListener('visibilitychange', wake); wake();
+if (!EMBED) { document.addEventListener('visibilitychange', wake); wake(); }
 </script>
 <!-- Models: Quaternius "Ultimate Animated Animals" (stag), OpenGameArt CC0 low-poly animated animals (eagle, butterfly, whale). All CC0 public domain. -->
 </body>

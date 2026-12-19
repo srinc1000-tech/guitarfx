@@ -5,7 +5,7 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, footCap: 'Damn It Jim!' };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, footCap: 'Damn It Jim!', zooAfter: 60 };
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
@@ -450,9 +450,30 @@ const Holo = (() => {
   const baseCol = (a) => `rgba(52,240,200,${a})`, fireCol = (a) => `rgba(255,120,190,${a})`, coreCol = (a) => `rgba(170,220,255,${a})`;
   const bx = Array.from({ length: BUCKETS * 3 }, () => []);
 
+  // ------------------------------------------------------------------ animal screensaver
+  // Holo Zoo (3D hologram animals) runs in an iframe inside the hologram layer, so it gets the same flip/mirror.
+  let zoo = null, zooOn = false, zooReady = false, zooSince = 0;
+  function ensureZoo() {
+    if (zoo || !wrap) return;
+    zoo = document.createElement('iframe'); zoo.className = 'holoZoo'; zoo.tabIndex = -1;
+    zoo.setAttribute('aria-hidden', 'true'); zoo.src = 'holozoo/index.html?embed=1';
+    wrap.appendChild(zoo);
+  }
+  addEventListener('message', (e) => {
+    if (e.data && e.data.zooReady) { zooReady = true; if (zoo) zoo.contentWindow.postMessage({ zoo: zooOn }, '*'); }
+  });
+  function setZoo(on) {
+    if (on === zooOn) return;
+    if (on) ensureZoo();
+    zooOn = on; zooSince = performance.now();
+    if (zoo) { zoo.classList.toggle('on', on); if (zooReady) zoo.contentWindow.postMessage({ zoo: on }, '*'); }
+  }
+
   function frame(t) {
     if (!running) return;
     raf = requestAnimationFrame(frame);
+    // animals fully faded in: the brain / crystal takes a rest
+    if (zooOn && t - zooSince > 1400) { last = t; ctx2d.clearRect(0, 0, canvas.width, canvas.height); if (GLB.cv) GLB.cv.style.opacity = '0'; return; }
     const dt = Math.min(0.05, (t - last) / 1000); last = t;
     avgDt = avgDt * 0.95 + dt * 0.05; // drop the glow pass if the phone can't keep up
     const glow = avgDt < 0.026;
@@ -609,7 +630,7 @@ const Holo = (() => {
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, flash, nativeMotion, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
+    S, GLB, flash, nativeMotion, setZoo, ensureZoo, get zooOn() { return zooOn; }, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
