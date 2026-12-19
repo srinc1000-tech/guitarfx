@@ -499,8 +499,183 @@ function bird(t) {
   return 'AVES · Hirundo holographica';
 }
 
-const CREATURES = [['Spider', spider], ['Koi', koi], ['Centipede', centipede], ['Bird', bird], ['Scorpion', scorpion], ['Jellyfish', jellyfish],
-  ['Crab', crab], ['Butterfly', butterfly], ['Ant', ant], ['Snake', snake]];
+// DRAGONFLY: darts and hovers above the pad, 4 independently beating wings
+function dragonfly(t) {
+  HUE = 170; SC *= 1.3; pad(t, 95 / 1.3);
+  // hover-dart flight: smooth path with pauses
+  const seg = Math.floor(t / 2.5), u = (t % 2.5) / 2.5, ease = u < 0.4 ? 0.5 - 0.5 * Math.cos(u / 0.4 * Math.PI) : 1;
+  const spot = (k) => [Math.sin(k * 2.39) * 38, 52 + Math.sin(k * 1.7) * 12, Math.cos(k * 2.39) * 26];
+  const a = spot(seg), b = spot(seg + 1), c = V.add(V.add(a, V.mul(V.sub(b, a), ease)), [0, Math.sin(t * 3) * 1.5, 0]);
+  let fwd = V.norm([b[0] - a[0] + 1e-3, 0, b[2] - a[2]]); const side = V.norm(V.cross([0, 1, 0], fwd)), up = [0, 1, 0];
+  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), V.mul(up, y))));
+  const body = []; for (let i = 0; i < 14; i++) body.push(Bp(8 - i * 3.2, 0, i > 4 ? -(i - 4) * 0.25 : 0));
+  tube(body, body.map((_, i) => (i < 2 ? 3.2 : i < 4 ? 2.6 : 1.4 - i * 0.03)), HUE, 2, 0.9, 0.06);
+  for (const sd of [1, -1]) ring3(Bp(10, sd * 2.4, 0.8), V.mul(fwd, 2.6), V.mul(up, 2.6), 12, 1.3, 1, 140, 0.3);   // big eyes
+  for (const [x, ph, len] of [[3, 0, 26], [-1, 1.3, 24]]) for (const sd of [1, -1]) {
+    const beat = Math.sin(t * 28 + ph) * 0.55;
+    const root = Bp(x, sd * 1.5, 1.5), dir = V.norm(V.add(V.mul(side, sd * Math.cos(beat)), V.mul(up, Math.sin(beat))));
+    const tip = V.add(root, V.mul(dir, len)), lead = V.mul(fwd, 3.5), trail = V.mul(fwd, -3);
+    poly3([root, V.add(V.add(root, V.mul(dir, len * 0.5)), lead), tip, V.add(V.add(root, V.mul(dir, len * 0.55)), trail), root], 1.1, 0.75, true, 180, 0.08);
+    for (let k = 1; k < 5; k++) line3(V.add(root, V.mul(dir, len * k / 5)), V.add(V.add(root, V.mul(dir, len * k / 5)), trail), 0.7, 0.4, 180);
+    dot3(V.add(tip, V.mul(fwd, 1)), 1.1, 0.8, 60);
+  }
+  return 'ODONATA · Anax electrica';
+}
+
+// OCTOPUS: drifts above the pad, mantle breathing, 8 arms curling with travelling waves
+function octopus(t) {
+  HUE = 330; SC *= 1.2; pad(t, 95 / 1.2);
+  const C = [Math.sin(t * 0.3) * 14, 64 + Math.sin(t * 0.7) * 6, 0];
+  const breathe = 1 + 0.07 * Math.sin(t * 1.8);
+  // mantle: a tilted egg of rings
+  const tilt = 0.3 + Math.sin(t * 0.5) * 0.1;
+  const ax = V.norm([Math.sin(tilt) * -0.6, Math.cos(tilt), 0.25]);
+  const s1 = V.norm(V.cross(ax, [0, 0, 1])), s2 = V.norm(V.cross(ax, s1));
+  for (let k = 0; k <= 8; k++) {
+    const u = k / 8, r = Math.sin(Math.max(0.05, u) * Math.PI * 0.95) * 16 * breathe * (1 - u * 0.25);
+    ring3(V.add(C, V.mul(ax, 6 + u * 30)), V.mul(s1, r), V.mul(s2, r), 22, 1.1, 0.8, HUE, 0.04);
+  }
+  for (let m = 0; m < 8; m++) { const a = m / 8 * 6.2832, pts = []; for (let k = 0; k <= 8; k++) { const u = k / 8, r = Math.sin(Math.max(0.05, u) * Math.PI * 0.95) * 16 * breathe * (1 - u * 0.25); pts.push(V.add(V.add(C, V.mul(ax, 6 + u * 30)), V.add(V.mul(s1, Math.cos(a) * r), V.mul(s2, Math.sin(a) * r)))); } poly3(pts, 0.9, 0.5); }
+  for (const sd of [1, -1]) { const e = V.add(V.add(C, V.mul(ax, 9)), V.mul(s1, sd * 11)); ring3(e, V.mul(s2, 2.6), V.mul(ax, 2), 12, 1.4, 1, 50, 0.2); line3(V.add(e, V.mul(s2, -1.6)), V.add(e, V.mul(s2, 1.6)), 1.4, 1, 0); }
+  // arms
+  for (let m = 0; m < 8; m++) {
+    const a0 = m / 8 * 6.2832 + 0.2, pts = [], rad = [];
+    let p = V.add(C, [Math.cos(a0) * 9, -2, Math.sin(a0) * 9]);
+    let dir = V.norm([Math.cos(a0), -0.9, Math.sin(a0)]);
+    for (let i = 0; i < 20; i++) {
+      pts.push(p); rad.push(2.6 * (1 - i / 20) + 0.3);
+      const curl = Math.sin(t * 1.6 - i * 0.35 + m * 0.8) * 0.28 + (i > 12 ? 0.12 : 0);
+      const outv = V.norm([Math.cos(a0), 0, Math.sin(a0)]);
+      dir = V.norm(V.add(dir, V.add(V.mul(outv, curl * 0.6), [0, curl * 0.5 - 0.02, 0])));
+      p = V.add(p, V.mul(dir, 3.2));
+    }
+    poly3(pts, 1.6, 0.9); poly3(pts.map((q, i) => V.add(q, [0, rad[i], 0])), 0.8, 0.5);
+    for (let i = 2; i < 18; i += 2) dot3(pts[i], 0.9 + rad[i] * 0.25, 0.7, 20);     // suckers
+  }
+  for (let i = 0; i < 10; i++) { const s = i * 31.7, y = ((s * 5 + t * 10) % 140); dot3([Math.sin(s) * 60, y, Math.cos(s) * 30], 1.2, 0.4 * (1 - y / 140), 190); }
+  return 'OCTOPODA · Octopus prismaticus';
+}
+
+// SEAHORSE: bobs upright, curled tail, fluttering dorsal fin, snout and coronet
+function seahorse(t) {
+  HUE = 45; SC *= 1.5; pad(t, 95 / 1.5);
+  const C = [Math.sin(t * 0.4) * 12, 46 + Math.sin(t * 1.2) * 4, Math.cos(t * 0.4) * 6];
+  const turn = Math.sin(t * 0.35) * 0.9, fwd = [Math.cos(turn), 0, Math.sin(turn)], side = V.norm(V.cross([0, 1, 0], fwd));
+  const S2 = (x, y, z = 0) => V.add(C, V.add(V.mul(fwd, x), V.add([0, y, 0], V.mul(side, z))));
+  // spine from head down to the curled tail (2D profile in the fwd/up plane)
+  const prof = [[2, 22], [4, 17], [5, 11], [5, 5], [3.5, -1], [1.5, -7], [-0.5, -12], [-2, -17], [-2, -21], [0, -24], [3, -25], [5, -23], [5, -20], [3, -19]];
+  const rad = [4, 5.2, 6, 6.2, 5.8, 4.8, 3.8, 2.8, 2.2, 1.7, 1.4, 1.2, 1, 0.8];
+  const sw = Math.sin(t * 1.6) * 0.8;
+  const spine = prof.map(([x, y], i) => S2(x + (i > 8 ? sw * (i - 8) * 0.3 : 0), y));
+  tube(spine, rad, HUE, 1, 0.9, 0.05);
+  for (let i = 0; i < spine.length; i++) if (i % 1 === 0) dot3(V.add(spine[i], V.mul(fwd, -rad[i])), 1, 0.8, 30);   // ridge knobs
+  // head + snout + coronet
+  const hd = S2(-1, 25); blob(hd, fwd, side, 5, 3.6, 4, 1, HUE, 0.08);
+  tube([S2(1, 26), S2(6, 27), S2(11, 27.5)], [2.2, 1.6, 1.4], HUE, 1, 0.9, 0.08);
+  poly3([S2(-2, 28), S2(-1, 32), S2(-3, 33), S2(-4, 30)], 1.2, 1, true, 60, 0.2);
+  for (const sd of [1, -1]) dot3(S2(1, 26.5, sd * 3), 1.6, 1, 190);
+  // dorsal fin: fan of rays on the back, fluttering fast
+  for (let k = 0; k <= 7; k++) { const y = 6 - k * 1.6, fl = Math.sin(t * 22 + k * 0.8) * 2.5; line3(S2(-5, y), V.add(S2(-11, y + 1), V.mul(side, fl)), 1, 0.7, 60); }
+  for (const sd of [1, -1]) { const fl = Math.sin(t * 20 + sd) * 2; poly3([S2(2, 20, sd * 4), S2(-1, 22, sd * (8 + fl)), S2(-2, 18, sd * (7 + fl))], 1, 0.8, true, 60, 0.15); }
+  for (let i = 0; i < 9; i++) { const s = i * 17.3, y = ((s * 7 + t * 8) % 90); dot3([Math.sin(s) * 40, y, Math.cos(s) * 20], 1.1, 0.45 * (1 - y / 90), 190); }
+  return 'SYNGNATHIDAE · Hippocampus luxa';
+}
+
+// BEE: hovers between glowing flowers, buzzing wings, striped abdomen
+function bee(t) {
+  HUE = 48; SC *= 1.4; pad(t, 95 / 1.4);
+  const flowers = [[-34, 0, 8], [30, 0, -10], [4, 0, 26]];
+  flowers.forEach(([x, , z], k) => {                    // stems + petals
+    const top = [x, 26 + k * 4, z];
+    poly3([[x, 0, z], [x + Math.sin(t + k) * 1.5, 13, z], top], 1.4, 0.8, false, 120);
+    for (let p = 0; p < 6; p++) { const a = p / 6 * 6.2832 + t * 0.2; ring3(V.add(top, [Math.cos(a) * 5, 0, Math.sin(a) * 5]), [Math.cos(a) * 3.5, 0, Math.sin(a) * 3.5], [-Math.sin(a) * 2, 0.6, Math.cos(a) * 2], 10, 1, 0.9, 300 + k * 20, 0.12); }
+    dot3(top, 2.6, 1, 50);
+  });
+  // flight: visit each flower, hover, move on
+  const k = Math.floor(t / 3) % 3, u = (t % 3) / 3, from = flowers[(k + 2) % 3], to = flowers[k];
+  const goTo = (f) => [f[0], 26 + flowers.indexOf(f) * 4 + 10, f[2]];
+  const e = u < 0.45 ? 0.5 - 0.5 * Math.cos(u / 0.45 * Math.PI) : 1;
+  const A = goTo(from), Bb = goTo(to);
+  const c = V.add(V.add(A, V.mul(V.sub(Bb, A), e)), [Math.sin(t * 7) * 0.8, Math.sin(t * 5) * 1.2 + Math.sin(e * Math.PI) * 10, 0]);
+  const fwd = V.norm([Bb[0] - A[0] + 1e-3, 0, Bb[2] - A[2]]), side = V.norm(V.cross([0, 1, 0], fwd));
+  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), [0, y, 0])));
+  blob(Bp(-6, 0, -1), fwd, side, 7, 5, 5, 2, 45, 0.07);
+  for (let i = -1; i <= 1; i++) ring3(Bp(-6 + i * 3.2, 0, -1), V.mul(side, 5 * Math.sqrt(1 - (i / 2.2) ** 2)), [0, 5 * Math.sqrt(1 - (i / 2.2) ** 2), 0], 14, 2, 1, i ? 40 : 0, 0);   // stripes
+  blob(Bp(2, 0, 0), fwd, side, 3.6, 3.4, 3.4, 1, 40, 0.1);
+  blob(Bp(7, 0, 0.5), fwd, side, 2.6, 2.8, 2.6, 1, 45, 0.1);
+  line3(Bp(-13, 0, -1.5), Bp(-15, 0, -2.5), 1.2, 1, 0);
+  for (const sd of [1, -1]) {
+    const beat = Math.sin(t * 40 + sd) * 0.7;
+    const dir = V.norm(V.add(V.mul(side, sd * Math.cos(beat)), [0, Math.sin(beat) + 0.3, 0]));
+    const r = Bp(1, sd * 2, 2.5);
+    poly3([r, V.add(V.add(r, V.mul(dir, 6)), V.mul(fwd, 2)), V.add(r, V.mul(dir, 11)), V.add(V.add(r, V.mul(dir, 6)), V.mul(fwd, -3)), r], 1, 0.7, true, 190, 0.1);
+    poly3([Bp(8, sd, 2), Bp(10, sd * 2.5, 5), Bp(12, sd * 3, 6)], 1, 0.9);
+    for (let l = 0; l < 3; l++) poly3([Bp(3 - l * 2, sd * 2.5, -2), Bp(3 - l * 2.5, sd * 5, -5), Bp(2 - l * 3, sd * 5.5, -8)], 1, 0.7);
+  }
+  return 'APIDAE · Apis aurifera';
+}
+
+// MANTA RAY: glides in a wide circle, wingtips undulating, tail streaming behind
+function manta(t) {
+  HUE = 220; SC *= 1.15; pad(t, 95 / 1.15);
+  const th = t * 0.35, R = 34, c = [Math.cos(th) * R, 46 + Math.sin(t * 0.6) * 6, Math.sin(th) * R];
+  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd));
+  const bank = 0.25, up = V.norm(V.add([0, 1, 0], V.mul(side, -bank)));
+  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), V.mul(up, y))));
+  // wing surface: grid of span (s) x chord (x) with a travelling vertical wave
+  const span = 46, rows = 7, cols = 12, grid = [];
+  for (let i = 0; i <= rows; i++) {
+    const row = [], v = i / rows;                         // chord position (front 0 .. back 1)
+    for (let j = -cols; j <= cols; j++) {
+      const sN = j / cols, s = sN * span;
+      const chord = 22 * (1 - Math.pow(Math.abs(sN), 1.6)) + 4;
+      const x = 12 - v * chord - Math.abs(sN) * 8;
+      const wave = Math.sin(t * 2.4 - Math.abs(sN) * 2.4 - v * 0.8) * Math.pow(Math.abs(sN), 1.4) * 14;
+      row.push(Bp(x, s, wave + (1 - Math.abs(sN)) * 2));
+    }
+    grid.push(row);
+  }
+  grid.forEach((row, i) => poly3(row, i === 0 || i === rows ? 1.6 : 0.8, i === 0 || i === rows ? 1 : 0.45));
+  for (let j = 0; j < grid[0].length; j += 2) poly3(grid.map((r) => r[j]), 0.8, 0.45);
+  // cephalic fins + mouth, eyes, tail
+  for (const sd of [1, -1]) { poly3([Bp(12, sd * 6, 2), Bp(19, sd * 8, 1 + Math.sin(t * 2 + sd)), Bp(19, sd * 5, 0)], 1.4, 1, true, 200, 0.15); dot3(Bp(10, sd * 9, 3), 1.6, 1, 50); }
+  const tail = []; for (let i = 0; i < 16; i++) tail.push(Bp(-12 - i * 2.6, Math.sin(t * 2 - i * 0.3) * i * 0.25, Math.sin(t * 1.7 - i * 0.25) * i * 0.18));
+  poly3(tail, 1.2, 0.9);
+  ring3(Bp(-2, 0, 2.5), V.mul(fwd, 9), V.mul(side, 6), 18, 1.2, 0.9, 200, 0.08);
+  return 'MOBULIDAE · Mobula aetherea';
+}
+
+// RHINO BEETLE: lumbers round the pad on 6 legs, horn up, wing cases split and flutter now and then
+function beetle(t) {
+  HUE = 140; SC *= 1.8; pad(t, 105 / 1.8);
+  const legs = [{ hip: [5, 5, -1], reach: 14, spread: 20, L: 14, off: 0 }, { hip: [0, 5, -1], reach: 1, spread: 23, L: 15, off: 0.5 }, { hip: [-5, 5, -1], reach: -14, spread: 21, L: 15, off: 0 }];
+  const w = walker(t, { R: 26, turn: 0.4, freq: 1.4, legs, height: 10, lift: 4, duty: 0.6, bob: 0.4 });
+  const { B, bf, bs, body } = w;
+  const far = (L) => L[1][2] > body[2];
+  drawLegs(w.legs, far, 1.6);
+  const open = Math.max(0, Math.sin(t * 0.8) - 0.75) * 4;          // occasional wing-case flutter
+  for (const sd of [1, -1]) {
+    for (let k = 0; k <= 4; k++) {
+      const u = k / 4, r = Math.sin(0.25 + u * 2.6);
+      const p0 = B(-2 - u * 16 + 6, sd * 0.5, 6 + r * 4 + open * 3), p1 = B(-2 - u * 16 + 6, sd * (9 * r + 1), 2 + r * 3 + open * 2);
+      line3(p0, p1, 1.1, 0.8);
+    }
+    poly3([B(4, sd * 0.5, 9 + open * 3), B(-6, sd * (1 + open), 11 + open * 4), B(-16, sd * 1, 7 + open * 2)], 1.4, 1);
+    poly3([B(4, sd * 9, 4), B(-6, sd * 10, 4), B(-14, sd * 6, 3)], 1.4, 0.9);
+    if (open > 0.2) { const b = Math.sin(t * 30) * 0.4; poly3([B(-4, sd * 3, 10), B(-12, sd * (16 + b * 6), 14 + b * 8), B(-20, sd * 10, 10)], 1, 0.6, true, 190, 0.08); }
+  }
+  blob(B(8, 0, 2), bf, bs, 5, 7, 4, 1, HUE, 0.08);                  // pronotum
+  blob(B(14, 0, 1), bf, bs, 3, 4, 3, 1, HUE, 0.08);                 // head
+  poly3([B(15, 0, 3), B(20, 0, 7), B(23, 0, 14), B(21, 0, 17)], 2.2, 1, false, 100);   // horn
+  poly3([B(9, 0, 6), B(13, 0, 9), B(15, 0, 9)], 1.8, 1, false, 100);
+  for (const sd of [1, -1]) dot3(B(15, sd * 3, 2), 1.4, 1, 50);
+  drawLegs(w.legs, (L) => !far(L), 1.6);
+  return 'SCARABAEIDAE · Dynastes radians';
+}
+
+const CREATURES = [['Spider', spider], ['Koi', koi], ['Dragonfly', dragonfly], ['Centipede', centipede], ['Octopus', octopus], ['Bird', bird],
+  ['Scorpion', scorpion], ['Jellyfish', jellyfish], ['Beetle', beetle], ['Seahorse', seahorse], ['Crab', crab], ['Butterfly', butterfly],
+  ['Manta ray', manta], ['Ant', ant], ['Bee', bee], ['Snake', snake]];
 const CYCLE = 24;                       // seconds per creature when auto-cycling
 
 // ---------- frame
