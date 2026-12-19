@@ -199,7 +199,7 @@ function centipede(t) {
 function jellyfish(t) {
   HUE = 285; pad(t, 90);
   const pulse = Math.pow(Math.max(0, Math.sin(t * 2.2)), 2);
-  const y0 = 112 + Math.sin(t * 0.5) * 8 + pulse * 5, x0 = Math.sin(t * 0.31) * 10;
+  const y0 = 96 + Math.sin(t * 0.5) * 8 + pulse * 5, x0 = Math.sin(t * 0.31) * 10;
   const R = 46 * (1 - 0.16 * pulse), Hh = 40 * (1 + 0.12 * pulse), rot = t * 0.25;
   const C = [x0, y0, 0];
   const meridians = 14, rim = [];
@@ -238,7 +238,7 @@ function jellyfish(t) {
 // BUTTERFLY: flies a slow figure-eight above the pad, 4 wings hinged on the body axis
 function butterfly(t) {
   HUE = 35; pad(t, 90);
-  const path = (u) => [Math.sin(u) * 62, 92 + Math.sin(u * 2) * 20 + Math.sin(u * 3.1) * 5, Math.sin(u * 2) * 36];
+  const path = (u) => [Math.sin(u) * 62, 78 + Math.sin(u * 2) * 16 + Math.sin(u * 3.1) * 5, Math.sin(u * 2) * 36];
   const u = t * 0.42, c = path(u), ahead = path(u + 0.05);
   const fwd = V.norm(V.sub(ahead, c)), side = V.norm(V.cross([0, 1, 0], fwd)), up = V.norm(V.cross(fwd, side));
   const flap = Math.sin(t * 9.5), open = 0.15 + 0.75 * (0.5 + 0.5 * flap);   // wing angle from horizontal
@@ -265,7 +265,242 @@ function butterfly(t) {
   return 'LEPIDOPTERA · Morpho phantasma';
 }
 
-const CREATURES = [['Spider', spider], ['Centipede', centipede], ['Jellyfish', jellyfish], ['Butterfly', butterfly]];
+
+// ---------- shared: legged walker on a circular path, with planted-foot gait + 2-bone IK
+// cfg: R (path radius), turn (rad/s), freq, legs: [{hip:[a,s,y], reach, spread, L, off}], height, sideways
+function walker(t, cfg) {
+  const th = t * cfg.turn, c = [Math.cos(th) * cfg.R, 0, Math.sin(th) * cfg.R];
+  const mv = V.norm([-Math.sin(th), 0, Math.cos(th)]);                   // direction of travel
+  const radial = V.norm([Math.cos(th), 0, Math.sin(th)]);
+  const bf = cfg.sideways ? V.mul(radial, -1) : mv;                      // body forward
+  const bs = V.norm(V.cross([0, 1, 0], bf));                              // body side
+  const speed = cfg.R * cfg.turn, duty = cfg.duty || 0.62, stride = speed / cfg.freq / duty;
+  const bob = Math.sin(t * cfg.freq * 6.2832 * 2) * (cfg.bob ?? 1);
+  const body = V.add(c, [0, cfg.height + bob, 0]);
+  const B = (a, s, y = 0) => V.add(V.add(body, V.mul(bf, a)), V.add(V.mul(bs, s), [0, y, 0]));
+  const legs = cfg.legs.map((lg) => {
+    const out = [];
+    for (const sd of [1, -1]) {
+      const hip = B(lg.hip[0], sd * lg.hip[1], lg.hip[2] || 0);
+      const ph = ((t * cfg.freq + lg.off + (sd > 0 ? 0 : (cfg.sideShift ?? 0.5))) % 1 + 1) % 1;
+      let rel, lift = 0;
+      if (ph < duty) rel = stride * (0.5 - ph / duty);
+      else { const q = (ph - duty) / (1 - duty); rel = stride * (-0.5 + q); lift = Math.sin(q * Math.PI) * (cfg.lift ?? 7); }
+      const foot = V.add(V.add(V.add(c, V.mul(bf, lg.reach)), V.mul(bs, sd * lg.spread)), V.add(V.mul(mv, rel), [0, lift, 0]));
+      out.push([hip, knee(hip, foot, lg.L, V.mul(bs, sd)), foot]);
+    }
+    return out;
+  }).flat();
+  return { body, B, bf, bs, mv, legs };
+}
+function drawLegs(legs, pred, w = 1.6, a = 0.95, h = HUE) { legs.filter(pred).forEach((L) => { poly3(L, w, a, false, h); dot3(L[1], 1.3, 0.7, h); }); }
+// ellipsoid body part from stacked rings
+function blob(c, f, s, rf, rs, ry, n = 3, h = HUE, fill = 0.05) {
+  for (let k = -n; k <= n; k++) { const r = Math.sqrt(Math.max(0, 1 - (k / (n + 1)) ** 2)); ring3(V.add(c, [0, k * ry / (n + 1), 0]), V.mul(f, rf * r), V.mul(s, rs * r), 22, 1.1, 0.85, h, fill); }
+  ring3(c, V.mul(f, rf), [0, ry, 0], 22, 1.2, 0.8, h);
+}
+// tube through points with per-point radius (rings + 4 longitudinal lines)
+function tube(pts, rad, h = HUE, every = 1, alpha = 0.85, fill = 0.05) {
+  const lines = [[], [], [], []];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const f = V.norm(V.sub(b, a)); let s = V.norm(V.cross([0, 1, 0], f)); if (!isFinite(s[0])) s = [1, 0, 0];
+    const u = V.norm(V.cross(f, s)), r = rad[i];
+    if (i % every === 0) ring3(pts[i], V.mul(s, r), V.mul(u, r), 16, 1.1, alpha, h, fill);
+    lines[0].push(V.add(pts[i], V.mul(s, r))); lines[1].push(V.add(pts[i], V.mul(s, -r)));
+    lines[2].push(V.add(pts[i], V.mul(u, r))); lines[3].push(V.add(pts[i], V.mul(u, -r * 0.6)));
+  }
+  lines.forEach((L, k) => poly3(L, 1.1, alpha * (k === 2 ? 0.9 : 0.6), false, h));
+}
+
+// SCORPION: 8 low legs, claws held forward, segmented tail arched over its back
+function scorpion(t) {
+  HUE = 28; SC *= 1.7; pad(t, 105 / 1.7);
+  const legs = [[6, 3], [1, 0], [-4, 0.5], [-9, 0.25]].map(([a, off], i) => ({ hip: [a, 6, 0], reach: [16, 4, -8, -20][i], spread: [30, 34, 33, 30][i], L: 20, off }));
+  const w = walker(t, { R: 32, turn: 0.42, freq: 1.5, legs, height: 9, lift: 5, bob: 0.6 });
+  const { B, bf, bs, body } = w;
+  const far = (L) => L[1][2] > body[2];
+  drawLegs(w.legs, far);
+  blob(B(0, 0, 0), bf, bs, 15, 8, 5, 2);
+  for (let i = 0; i < 4; i++) ring3(B(-4 - i * 4, 0, 0.5), V.mul(bs, 8.5 - i * 0.3), [0, 5.2, 0], 18, 1, 0.6);   // plates
+  // claws: arm + pincer, opening and closing
+  for (const sd of [1, -1]) {
+    const snap = 0.35 + 0.3 * Math.max(0, Math.sin(t * 2.3 + sd));
+    const s0 = B(12, sd * 5, 1), s1 = B(22, sd * 15, 4), s2 = B(32, sd * 12, 5);
+    poly3([s0, s1, s2], 2, 1);
+    blob(s2, bf, bs, 6, 4, 3, 1, HUE, 0.08);
+    poly3([V.add(s2, V.mul(bf, 4)), B(44, sd * (12 + 4 * snap), 6), B(48, sd * (10 + 2 * snap), 6)], 1.8, 1);
+    poly3([V.add(s2, V.mul(bf, 4)), B(44, sd * (12 - 4 * snap), 4), B(48, sd * (10 - 2 * snap), 5)], 1.8, 1);
+  }
+  // tail: 6 segments curling up and over, swaying
+  const tail = []; let ang = 0.2, p = B(-14, 0, 2);
+  const sway = Math.sin(t * 1.4) * 0.15;
+  for (let i = 0; i <= 6; i++) {
+    tail.push(p);
+    ang += 0.5 + Math.sin(t * 1.1) * 0.04;
+    const dir = V.norm(V.add(V.add(V.mul(bf, -Math.cos(ang)), [0, Math.sin(ang), 0]), V.mul(bs, sway * i * 0.3)));
+    p = V.add(p, V.mul(dir, 8.5 - i * 0.4));
+  }
+  tube(tail, tail.map((_, i) => 4 - i * 0.35), HUE, 1, 0.9, 0.06);
+  const tip = tail[tail.length - 1], prev = tail[tail.length - 2];
+  const sting = V.add(tip, V.mul(V.norm(V.sub(tip, prev)), 7));
+  blob(tip, V.norm(V.sub(tip, prev)), bs, 4, 3, 3, 1, 350, 0.15);
+  line3(tip, V.add(sting, [0, -4, 0]), 1.8, 1, 350); dot3(V.add(sting, [0, -4, 0]), 2, 1, 350);
+  for (const sd of [1, -1]) dot3(B(11, sd * 2, 4), 1.6, 1, 60);
+  drawLegs(w.legs, (L) => !far(L));
+  return 'SCORPIONES · Androctonus aurora';
+}
+
+// ANT: 6 legs in a tripod gait, three body parts, elbowed antennae
+function ant(t) {
+  HUE = 200; SC *= 2; pad(t, 105 / 2);
+  const legs = [{ hip: [4, 3, 0], reach: 16, spread: 22, L: 16, off: 0 }, { hip: [0, 3, 0], reach: 0, spread: 25, L: 17, off: 0.5 }, { hip: [-4, 3, 0], reach: -16, spread: 23, L: 17, off: 0 }];
+  const w = walker(t, { R: 36, turn: 0.7, freq: 2.6, legs, height: 10, lift: 5, duty: 0.55, bob: 0.5 });
+  const { B, bf, bs, body } = w;
+  const far = (L) => L[1][2] > body[2];
+  drawLegs(w.legs, far, 1.4);
+  blob(B(-16, 0, 2), bf, bs, 11, 8, 7, 2, 205, 0.07);      // gaster
+  line3(B(-6, 0, 0), B(-8, 0, 1), 2.5, 1);                 // petiole
+  blob(B(0, 0, 0), bf, bs, 6, 3.5, 3.5, 1);                // thorax
+  blob(B(10, 0, 2), bf, bs, 5, 5, 4, 1, 195, 0.08);        // head
+  for (const sd of [1, -1]) {
+    const tw = Math.sin(t * 5 + sd * 2);
+    const a0 = B(13, sd * 2, 5), a1 = B(15, sd * 6, 14), a2 = B(24 + tw * 2, sd * (10 + tw), 12 + tw);
+    poly3([a0, a1, a2], 1.2, 1); dot3(B(13, sd * 4, 4), 1.4, 1, 50);
+    poly3([B(15, sd * 2, 1), B(18, sd * 1, -1)], 1.4, 1);  // mandibles
+  }
+  drawLegs(w.legs, (L) => !far(L), 1.4);
+  return 'FORMICIDAE · Camponotus photonis';
+}
+
+// CRAB: scuttles sideways round the pad, claws up, eye stalks swivelling
+function crab(t) {
+  HUE = 8; SC *= 1.5; pad(t, 105 / 1.5);
+  const legs = [8, 3, -2, -7].map((a, i) => ({ hip: [a * 0.4, 11, 0], reach: [9, 3, -3, -10][i], spread: 34, L: 21, off: [0, 0.5, 0.25, 0.75][i] }));
+  const w = walker(t, { R: 30, turn: 0.55, freq: 2.2, legs, height: 13, lift: 6, sideways: true, sideShift: 0.5, bob: 0.8 });
+  const { B, bf, bs, body } = w;
+  const far = (L) => L[1][2] > body[2];
+  drawLegs(w.legs, far, 1.8);
+  // carapace: wide flattened shell
+  for (let k = -2; k <= 3; k++) { const r = Math.sqrt(1 - (k / 4) ** 2); ring3(B(0, 0, k * 2.2), V.mul(bf, 13 * r), V.mul(bs, 19 * r), 28, 1.2, 0.9, HUE, 0.05); }
+  poly3([B(13, -12, 1), B(16, -6, 2), B(17, 0, 2), B(16, 6, 2), B(13, 12, 1)], 1.4, 1, false, 20);
+  for (const sd of [1, -1]) {
+    const lift = Math.sin(t * 2 + sd) * 3, snap = 0.5 + 0.5 * Math.sin(t * 3.1 + sd * 1.3);
+    const s0 = B(8, sd * 14, 2), s1 = B(18, sd * 22, 9 + lift), s2 = B(24, sd * 14, 15 + lift);
+    poly3([s0, s1, s2], 2.2, 1);
+    blob(s2, bf, bs, 7, 4, 5, 1, HUE, 0.1);
+    poly3([B(28, sd * 14, 16 + lift), B(35, sd * 12, 19 + lift + snap * 3)], 2, 1);
+    poly3([B(28, sd * 14, 14 + lift), B(35, sd * 12, 13 + lift - snap * 2)], 2, 1);
+    const sw = Math.sin(t * 1.7 + sd) * 2;
+    const e0 = B(13, sd * 4, 4), e1 = B(15 + sw, sd * 6, 11);
+    line3(e0, e1, 1.4, 1); dot3(e1, 2.4, 1, 50);
+  }
+  drawLegs(w.legs, (L) => !far(L), 1.8);
+  for (let i = 0; i < 5; i++) { const q = (t * 0.7 + i * 0.2) % 1; dot3(V.add(B(16, (i - 2) * 2, 4), [0, q * 30, 0]), 1.6 * (1 - q), 0.6 * (1 - q), 190); }   // bubbles
+  return 'BRACHYURA · Carcinus neonicus';
+}
+
+// SNAKE: slithers round the pad in a travelling S-wave, tongue flicking
+function snake(t) {
+  HUE = 110; pad(t);
+  const N = 46, seg = 3.4, pts = [], rad = [];
+  for (let i = 0; i < N; i++) {
+    const s = t * 0.42 - i * seg / 44;                         // arc position along the circle
+    const lat = Math.sin(t * 3 - i * 0.28) * (3 + i * 0.12);   // sideways undulation grows along the body
+    const r = 44 + lat;
+    pts.push([Math.cos(s) * r, 3.2 + Math.max(0, 6 - i) * 0.9, Math.sin(s) * r]);
+    rad.push(i < 3 ? 3.2 + i * 0.4 : Math.max(0.6, 4.2 * (1 - i / N) + 0.6));
+  }
+  tube(pts, rad, HUE, 2, 0.85, 0.04);
+  for (let i = 4; i < N - 2; i += 3) dot3(V.add(pts[i], [0, rad[i] * 0.9, 0]), 1.2, 0.7, 70);   // back pattern
+  const f = V.norm(V.sub(pts[0], pts[1])), side = V.norm(V.cross([0, 1, 0], f));
+  const head = V.add(pts[0], V.mul(f, 3));
+  blob(V.add(head, [0, 1, 0]), f, side, 6, 4, 3, 1, 100, 0.08);
+  for (const sd of [1, -1]) dot3(V.add(V.add(head, V.mul(side, sd * 3)), [0, 3, 0]), 1.6, 1, 50);
+  const flick = Math.max(0, Math.sin(t * 6)) * (Math.sin(t * 0.9) > 0 ? 1 : 0);
+  if (flick > 0.1) {
+    const t0 = V.add(head, V.mul(f, 6)), t1 = V.add(t0, V.mul(f, 7 * flick));
+    line3(t0, t1, 1.2, 1, 350);
+    for (const sd of [1, -1]) line3(t1, V.add(V.add(t1, V.mul(f, 3)), V.mul(side, sd * 2)), 1.1, 1, 350);
+  }
+  return 'SERPENTES · Lampropeltis lucida';
+}
+
+// KOI: swims in a slow circle above the pad, body wave, flowing fins
+function koi(t) {
+  HUE = 22; SC *= 1.35; pad(t, 95 / 1.35);
+  const N = 22, len = 64, pts = [], w = [];
+  for (let i = 0; i < N; i++) {
+    const u = i / (N - 1), s = t * 0.5 - u * len / 52;
+    const wave = Math.sin(t * 4 - u * 5) * u * u * 9;
+    const r = 52 + wave;
+    pts.push([Math.cos(s) * r, 44 + Math.sin(t * 0.8) * 5 + Math.sin(u * 3 + t) * 1.5, Math.sin(s) * r]);
+    w.push(u < 0.25 ? 6 + u * 24 : 12 * (1 - (u - 0.25) / 0.75) + 1.2);
+  }
+  // body: rings + side outlines, slightly flattened
+  for (let i = 0; i < N; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N - 1, i + 1)];
+    const f = V.norm(V.sub(a, b)), s = V.norm(V.cross([0, 1, 0], f));
+    if (i % 2 === 0) ring3(pts[i], V.mul(s, w[i] * 0.7), [0, w[i], 0], 18, 1.1, 0.85, HUE, 0.05);
+  }
+  const side = (k) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N - 1, i + 1)]; const s = V.norm(V.cross([0, 1, 0], V.sub(a, b))); return V.add(p, V.mul(s, k * w[i] * 0.7)); });
+  poly3(side(1), 1.3, 0.9); poly3(side(-1), 1.3, 0.9);
+  poly3(pts.map((p, i) => V.add(p, [0, w[i], 0])), 1.2, 0.8); poly3(pts.map((p, i) => V.add(p, [0, -w[i], 0])), 1.2, 0.6);
+  // koi patches (white / orange spots on the back)
+  [3, 7, 11, 14].forEach((i, k) => ring3(V.add(pts[i], [0, w[i] * 0.85, 0]), [3.5, 0, 0], [0, 0, 3.5], 12, 1.2, 1, k % 2 ? 0 : 30, 0.25));
+  // tail fin
+  const tl = pts[N - 1], tp = pts[N - 3], tf = V.norm(V.sub(tl, tp)), flap = Math.sin(t * 4 - 5) * 0.5;
+  const ts = V.norm(V.cross([0, 1, 0], tf));
+  const fin = (k) => V.add(V.add(tl, V.mul(tf, 14)), V.add(V.mul(ts, flap * 8), [0, k * 12, 0]));
+  poly3([tl, fin(1), V.add(tl, V.add(V.mul(tf, 9), V.mul(ts, flap * 5))), fin(-1), tl], 1.4, 1, true, 30, 0.12);
+  for (let k = -3; k <= 3; k++) line3(tl, fin(k / 3), 0.8, 0.5, 30);
+  // pectoral fins + dorsal fin
+  const pf = pts[5], pb = pts[4], pfw = V.norm(V.sub(pb, pf)), ps = V.norm(V.cross([0, 1, 0], pfw)), beat = Math.sin(t * 3) * 3;
+  for (const sd of [1, -1]) poly3([pf, V.add(V.add(pf, V.mul(ps, sd * 13)), [0, -5 + beat, 0]), V.add(V.add(pf, V.mul(pfw, -10)), V.mul(ps, sd * 6))], 1.2, 0.9, true, 30, 0.12);
+  poly3([V.add(pts[6], [0, w[6], 0]), V.add(pts[9], [0, w[9] + 8, 0]), V.add(pts[13], [0, w[13], 0])], 1.2, 0.9, false, 30);
+  // head: eyes + barbels
+  const h0 = pts[0], hf = V.norm(V.sub(pts[0], pts[1])), hs = V.norm(V.cross([0, 1, 0], hf));
+  for (const sd of [1, -1]) { dot3(V.add(V.add(h0, V.mul(hs, sd * 4.5)), [0, 2.5, 0]), 1.8, 1, 50); line3(V.add(h0, V.mul(hf, 4)), V.add(V.add(h0, V.mul(hf, 9)), V.add(V.mul(hs, sd * 4), [0, -3 + Math.sin(t * 3 + sd), 0])), 0.9, 0.8, 30); }
+  // rising bubbles
+  for (let i = 0; i < 14; i++) { const s = i * 13.7, y = ((s * 9 + t * 14) % 150); dot3([Math.sin(s) * 70, y, Math.cos(s * 1.3) * 40], 1.2 + (i % 3) * 0.5, 0.45 * (1 - y / 150), 190); }
+  return 'CYPRINIDAE · Cyprinus spectralis';
+}
+
+// BIRD: glides and flaps in a wide circle above the pad, feathered wings that fold on the upstroke
+function bird(t) {
+  HUE = 205; SC *= 1.3; pad(t, 95 / 1.3);
+  const th = t * 0.55, R = 40;
+  const c = [Math.cos(th) * R, 50 + Math.sin(t * 1.1) * 6, Math.sin(th) * R];
+  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd)), bank = 0.35;
+  const up = V.norm(V.add([0, 1, 0], V.mul(side, -bank)));
+  const ph = t * 4.2, cyc = Math.sin(ph), glide = Math.sin(t * 0.7) > 0.6;
+  const flap = glide ? 0.15 + Math.sin(t * 2) * 0.03 : cyc * 0.8;
+  const fold = glide ? 1 : 0.55 + 0.45 * Math.max(0, cyc);      // wings extend fully on the downstroke
+  const Bp = (a, s, y) => V.add(c, V.add(V.mul(fwd, a), V.add(V.mul(side, s), V.mul(up, y))));
+  tube([Bp(14, 0, 1), Bp(8, 0, 1.5), Bp(0, 0, 1), Bp(-10, 0, 0), Bp(-16, 0, -0.5)], [2.5, 4.5, 5.2, 4, 2], HUE, 1, 0.9, 0.05);
+  dot3(Bp(15, 1.6, 2), 1.4, 1, 50); dot3(Bp(15, -1.6, 2), 1.4, 1, 50);
+  poly3([Bp(16, 0, 1.5), Bp(21, 0, 0.5), Bp(16, 0, -0.3)], 1.4, 1, true, 45, 0.2);   // beak
+  poly3([Bp(-14, 0, 0), Bp(-26, 6, 0), Bp(-28, 0, 0.5), Bp(-26, -6, 0), Bp(-14, 0, 0)], 1.2, 0.9, true, HUE, 0.1); // tail
+  for (const sd of [1, -1]) {
+    const sh = Bp(4, sd * 4, 2);
+    const ua = Math.sin(flap), ca = Math.cos(flap);
+    const elbow = V.add(sh, V.add(V.mul(side, sd * 18 * ca * (0.7 + 0.3 * fold)), V.add(V.mul(up, 18 * ua), V.mul(fwd, -2))));
+    const f2 = flap * (glide ? 1 : 1.35);
+    const tip = V.add(elbow, V.add(V.mul(side, sd * 26 * Math.cos(f2) * fold), V.add(V.mul(up, 26 * Math.sin(f2) * fold), V.mul(fwd, -8 * (1 - fold) - 4))));
+    poly3([sh, elbow, tip], 2, 1);
+    // flight feathers: lines from the wing's arm back to its trailing edge
+    for (let k = 0; k <= 7; k++) {
+      const u = k / 7, base = u < 0.45 ? V.add(sh, V.mul(V.sub(elbow, sh), u / 0.45)) : V.add(elbow, V.mul(V.sub(tip, elbow), (u - 0.45) / 0.55));
+      const flen = 14 - u * 6;
+      line3(base, V.add(base, V.add(V.mul(fwd, -flen), V.mul(up, -1))), 1, 0.7);
+    }
+    poly3([sh, V.add(sh, V.mul(fwd, -14)), V.add(elbow, V.mul(fwd, -12)), V.add(tip, V.mul(fwd, -8)), tip], 1.1, 0.75, false, HUE);
+  }
+  return 'AVES · Hirundo holographica';
+}
+
+const CREATURES = [['Spider', spider], ['Koi', koi], ['Centipede', centipede], ['Bird', bird], ['Scorpion', scorpion], ['Jellyfish', jellyfish],
+  ['Crab', crab], ['Butterfly', butterfly], ['Ant', ant], ['Snake', snake]];
 const CYCLE = 24;                       // seconds per creature when auto-cycling
 
 // ---------- frame
