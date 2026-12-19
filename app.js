@@ -13,7 +13,9 @@ function toast(msg, ms = 2600) {
 }
 
 // ------------------------------------------------------------------ state
-const NON_TONE = ['monitor', 'bpm', 'beatsPerBar', 'metroOn', 'metroVol', 'loopSync', 'loopLevel'];
+const NON_TONE = ['monitor', 'bpm', 'beatsPerBar', 'metroOn', 'metroVol', 'loopSync', 'loopLevel',
+  'stVol0', 'stVol1', 'stVol2', 'stVol3', 'stVol4', 'stVol5', 'stVol6', 'stVol7', 'stMute', 'stSolo', 'stArm', 'stLoop', 'stLat', 'songBars',
+  'drOn', 'drVol', 'swing', 'swingMode', 'drAud'];
 const TONE_KEYS = Object.keys(DEFAULTS).filter((k) => !NON_TONE.includes(k));
 const params = { ...DEFAULTS, ...store.get('gfx.params', {}) };
 let ctx = null, node = null, stream = null, source = null, analyser = null, wakeLock = null;
@@ -482,6 +484,7 @@ const FOOT_FIXED = [
   ['loop', 'Looper: record / play / overdub'], ['loopStop', 'Looper: stop / play'], ['loopUndo', 'Looper: undo'],
   ['loopClear', 'Looper: clear'], ['presetNext', 'Next preset'], ['presetPrev', 'Previous preset'],
   ['tuner', 'Tuner on / off'], ['tap', 'Tap tempo'], ['metro', 'Metronome on / off'], ['rec', 'Record a take'],
+  ['studioRec', 'Studio: record / punch in-out'], ['studioPlay', 'Studio: play / stop'],
 ];
 const footActions = () => [...FOOT_FIXED, ...MODULES.map((m) => ['pedal:' + m.id, (m.$ ? m.$.name.textContent : m.name) + ' on / off'])];
 const footLabel = (a) => (footActions().find((x) => x[0] === a) || [a, a])[1];
@@ -537,6 +540,8 @@ function runFoot(a) {
     case 'tap': $('btnTap').click(); break;
     case 'metro': { const c = $('metroOn'); c.checked = !c.checked; c.dispatchEvent(new Event('change')); flash('Metronome ' + (c.checked ? 'on' : 'off')); break; }
     case 'rec': $('btnRec').click(); break;
+    case 'studioRec': if (window.StudioUI) StudioUI.foot('rec'); break;
+    case 'studioPlay': if (window.StudioUI) StudioUI.foot('play'); break;
   }
 }
 // learn: the next footswitch pressed is assigned to the action
@@ -863,6 +868,7 @@ function onEngineMessage(e) {
   if (m.type === 'meter') onMeter(m);
   else if (m.type === 'recChunk') recChunks.push(m.data);
   else if (m.type === 'recDone') finishTake();
+  else if (m.type && m.type.startsWith('st') && window.StudioUI) StudioUI.onMsg(m);
   else if (m.type === 'loopData') {
     if (!m.data) { toast('Nothing in the looper yet'); return; }
     const name = `loop-${params.bpm}bpm${m.bars ? '-' + m.bars + 'bars' : ''}-${stamp()}.wav`;
@@ -890,6 +896,7 @@ function onMeter(m) {
   root.setProperty('--gate', m.gate > 0.5 ? '1' : '0');
   if (params.metroOn) setBeat(m.beat);
   updateLooper(m.loop);
+  if (m.st && window.StudioUI) StudioUI.onMeter(m.st, m);
 }
 
 // ------------------------------------------------------------------ looper UI
@@ -1041,6 +1048,7 @@ function init() {
   $('btnPower').addEventListener('click', toggleAudio);
   $('btnRec').addEventListener('click', toggleTake);
   $('btnTuner').addEventListener('click', openTuner);
+  $('btnStudio').addEventListener('click', () => { if (window.StudioUI) StudioUI.open(); });
   $('tClose').addEventListener('click', closeTuner);
   $('tMute').addEventListener('change', () => send({ type: 'params', params: { monitor: $('tMute').checked ? false : monitorBefore } }));
   $('selDevice').addEventListener('change', (e) => changeDevice(e.target.value));

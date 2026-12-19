@@ -1,6 +1,6 @@
 // Offline cache for the app shell. Bump VERSION whenever you change any file.
-const VERSION = 'lobotone-v33';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'holo.js', 'engine.js', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'icon-maskable-512.png', 'fonts/michroma.woff2', 'crystal.mp4', 'brain.bin'];
+const VERSION = 'lobotone-v34';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'holo.js', 'engine.js', 'studio.js', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'icon-maskable-512.png', 'fonts/michroma.woff2', 'crystal.mp4', 'brain.bin'];
 self.addEventListener('install', (e) => {
   // 'reload' skips the browser's HTTP cache so a new version never installs stale files
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));

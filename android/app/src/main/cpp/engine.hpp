@@ -223,7 +223,10 @@ struct Reverb {
   X(delayOn, 0) X(delayTime, 380) X(delaySync, 0) X(delayFeedback, 0.35) X(delayTone, 0.5) X(delayMix, 0.3) \
   X(reverbOn, 1) X(reverbSize, 0.5) X(reverbDamp, 0.5) X(reverbMix, 0.18) \
   X(master, 0) X(monitor, 1) \
-  X(bpm, 100) X(beatsPerBar, 4) X(metroOn, 0) X(metroVol, 0.5) X(loopSync, 1) X(loopLevel, 1)
+  X(bpm, 100) X(beatsPerBar, 4) X(metroOn, 0) X(metroVol, 0.5) X(loopSync, 1) X(loopLevel, 1) \
+  X(stVol0, 0.8) X(stVol1, 0.8) X(stVol2, 0.8) X(stVol3, 0.8) X(stVol4, 0.8) X(stVol5, 0.8) X(stVol6, 0.8) X(stVol7, 0.8) \
+  X(stMute, 0) X(stSolo, 0) X(stArm, 0) X(stLoop, 0) X(stLat, 0) X(songBars, 16) \
+  X(drOn, 1) X(drVol, 0.7) X(swing, 0) X(swingMode, 0) X(drAud, 0)
 
 enum Param : int {
 #define X(name, def) P_##name,
@@ -278,9 +281,14 @@ struct SpscRing {
   }
 };
 
+}  // namespace gfx
+#include "studio.hpp"
+namespace gfx {
+
 struct Meters {
   float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0, wah = 0.5f, pcIn = -1, pcNote = -1;
   int beat = 0, loopState = 0, pos = 0, len = 0, recLen = 0, layers = 0, redo = 0, bars = 0, target = 0, recording = 0;
+  int stState = 0, stRecT = -1, stUndo = 0, stDirty = 0; int64_t stPos = 0;
 };
 
 // ---------------------------------------------------------------- engine
@@ -290,7 +298,7 @@ class Engine {
   static constexpr double MAX_LOOP_SEC = 45.0;
 
   explicit Engine(double fs)
-      : fs(fs), pc(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
+      : st(fs), fs(fs), pc(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
     for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
     smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
     gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
@@ -361,6 +369,7 @@ class Engine {
     const uint32_t v = paramVersion.load(std::memory_order_acquire);
     if (v != seenVersion) { seenVersion = v; for (int i = 0; i < P_COUNT; i++) p[i] = pending[i].load(std::memory_order_relaxed); updateParams(); }
     int c; while (cmds.pop(c)) handleCommand(c);
+    st.beginBlock();
 
     const double sm = smooth, wc = wCoef;
     const double tgt[11] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
@@ -484,6 +493,10 @@ class Engine {
       }
       double y = live + loopOut * sLoopLvl;
 
+      // studio (tracks + drums)
+      const int64_t stPos = this->st.posNow(); const bool stOn = this->st.stateNow() != 0;
+      y += this->st.tick(x);
+
       // recorder tap (no click)
       if (recOn) { if (!recRing.push((float)y)) recDropped.fetch_add(1, std::memory_order_relaxed); }
 
@@ -493,15 +506,16 @@ class Engine {
       lvlBass += (bl * bl - lvlBass) * lvlCoef; lvlHigh += (hh * hh - lvlHigh) * lvlCoef;
 
       // metronome
-      if (p[P_metroOn] != 0) {
+      if (p[P_metroOn] != 0 || (stOn && stPos < 0)) {
         double beatPos;
-        if (syncing() && loopBars > 0 && (st == L_PLAY || st == L_ODUB)) {
+        if (stOn) beatPos = (double)stPos / beatLen;
+        else if (syncing() && loopBars > 0 && (st == L_PLAY || st == L_ODUB)) {
           const double loopBeats = (double)loopBars * bpb;
           beatPos = lPos / ((double)lLen / loopBeats);
         } else { beatPos = mSample / beatLen; mSample++; }
         const int64_t b = (int64_t)std::floor(beatPos);
         if (b != mLastBeat) {
-          mLastBeat = b; beat = (int)(b % bpb);
+          mLastBeat = b; beat = (int)(((b % bpb) + bpb) % bpb);
           clickEnv = 1; clickPhase = 0;
           clickInc = TWO_PI * (beat == 0 ? 1600 : 1000) / fs;
         }
@@ -518,6 +532,7 @@ class Engine {
       out[i] = (float)y;
     }
     tunerW.store(tunerWLocal, std::memory_order_release);
+    st.endBlock();
 
     meterCount += n;
     if (meterCount >= meterEvery) {
@@ -526,6 +541,7 @@ class Engine {
       m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat; m.wah = (float)wahU; m.pcIn = (float)pc.midiIn; m.pcNote = (float)pc.target;
       m.loopState = lState; m.pos = lPos; m.len = lLen; m.recLen = recLen; m.layers = nLayers; m.redo = nRedo;
       m.bars = loopBars; m.target = targetLen; m.recording = recOn ? 1 : 0;
+      m.stState = st.stateNow(); m.stPos = st.posNow(); m.stRecT = st.recTA.load(); m.stUndo = st.undoT.load() >= 0 ? 1 : 0; m.stDirty = st.dirty.load();
       m.level = (float)std::sqrt(lvlRms); m.bass = (float)std::sqrt(lvlBass); m.high = (float)std::sqrt(lvlHigh);
       mSeq.fetch_add(1, std::memory_order_acq_rel); mData = m; mSeq.fetch_add(1, std::memory_order_release);
       inPeak = 0; outPeak = 0;
@@ -542,6 +558,8 @@ class Engine {
   int targetLength() const { return targetLen; }
   int recordedLength() const { return recLen; }
 
+ public:
+  Studio st;
  private:
   double fs;
   double p[P_COUNT];
@@ -629,6 +647,9 @@ class Engine {
     revHp.set(Bq::HP, fs, 200, 0.6);
     tMaster = dbToLin(p[P_master]);
     beatLen = fs * beatSec;
+    const double v8[8] = {p[P_stVol0], p[P_stVol1], p[P_stVol2], p[P_stVol3], p[P_stVol4], p[P_stVol5], p[P_stVol6], p[P_stVol7]};
+    st.update(v8, p[P_drVol], p[P_drOn], p[P_swing], (int)p[P_swingMode], (int)p[P_drAud], p[P_stLat], (int)p[P_songBars],
+              p[P_stLoop] != 0, (int)p[P_stMute], (int)p[P_stSolo], beatLen, (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12));
   }
 
   void handleCommand(int c) {

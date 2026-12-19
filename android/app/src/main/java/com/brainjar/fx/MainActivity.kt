@@ -23,6 +23,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -208,6 +209,11 @@ class MainActivity : Activity() {
                 put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0)
                 if (m.size > 20) put("wah", m[20].toDouble())
                 if (m.size > 22) { put("pcIn", m[21].toDouble()); put("pcNote", m[22].toDouble()) }
+                if (m.size > 35) put("st", JSONObject().apply {
+                    put("state", m[23].toInt()); put("pos", m[24].toDouble())
+                    put("lens", JSONArray().apply { for (t in 0 until 8) put(m[25 + t].toInt()) })
+                    put("undo", m[33] > 0); put("recT", m[34].toInt()); put("dirty", m[35].toInt()); put("max", 300 * m[16].toInt())
+                })
             }.toString()
         }
         @JavascriptInterface fun pitch(): Float = NativeEngine.pitch()
@@ -217,6 +223,56 @@ class MainActivity : Activity() {
             val name = "take-${stamp()}.wav"
             val tmp = File(cacheDir, name)
             val secs = NativeEngine.stopRecording(tmp.absolutePath)
+            val ok = secs > 0 && saveToMusic(tmp, name)
+            return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
+        }
+        // ---- studio (multitrack + drums)
+        @JavascriptInterface fun studio(cmd: String, arg: Int): Boolean {
+            val c = when (cmd) { "play" -> 1; "stop" -> 2; "rec" -> 3; "seek" -> 4; "clear" -> 5; "undo" -> 6; else -> 0 }
+            return c != 0 && NativeEngine.studioCmd(c, arg)
+        }
+        @JavascriptInterface fun studioDrums(pat: String, arr: String) {
+            fun bytes(s: String) = if (s.isEmpty()) ByteArray(0) else s.split(',').map { it.trim().toInt().toByte() }.toByteArray()
+            NativeEngine.studioDrums(bytes(pat), bytes(arr))
+        }
+        @JavascriptInterface fun studioPeaks(track: Int, from: Int): String = NativeEngine.studioPeaks(track, from)
+        private fun songsDir() = File(filesDir, "songs").apply { mkdirs() }
+        private fun songDir(name: String): File? {
+            val safe = name.trim().replace(Regex("[^A-Za-z0-9 _.-]"), "_").take(60).trim()
+            return if (safe.isEmpty() || safe.startsWith(".")) null else File(songsDir(), safe)
+        }
+        @JavascriptInterface fun songList(): String = JSONArray().apply {
+            songsDir().listFiles()?.filter { File(it, "song.json").exists() }?.sortedByDescending { File(it, "song.json").lastModified() }?.forEach {
+                put(JSONObject().put("name", it.name).put("modified", File(it, "song.json").lastModified()))
+            }
+        }.toString()
+        /** saves the song description and its tracks (all = rewrite every track, else only changed ones) */
+        @JavascriptInterface fun songSave(name: String, meta: String, all: Boolean): String {
+            val dir = songDir(name) ?: return JSONObject().put("ok", false).toString()
+            dir.mkdirs()
+            val sr = NativeEngine.studioSave(dir.absolutePath, all)
+            val m = JSONObject(meta).put("sampleRate", sr)
+            File(dir, "song.json").writeText(m.toString())
+            return JSONObject().put("ok", sr > 0).put("name", dir.name).toString()
+        }
+        @JavascriptInterface fun songLoad(name: String): String {
+            val dir = songDir(name) ?: return ""
+            val f = File(dir, "song.json"); if (!f.exists()) return ""
+            val m = JSONObject(f.readText())
+            NativeEngine.studioCmd(2, 0); Thread.sleep(30)
+            NativeEngine.studioLoad(dir.absolutePath, m.optInt("sampleRate", 48000))
+            return m.toString()
+        }
+        @JavascriptInterface fun songDelete(name: String): Boolean = songDir(name)?.let { it.exists() && it.deleteRecursively() } ?: false
+        @JavascriptInterface fun songRename(from: String, to: String): Boolean {
+            val a = songDir(from) ?: return false; val b = songDir(to) ?: return false
+            return a.exists() && !b.exists() && a.renameTo(b)
+        }
+        @JavascriptInterface fun studioExport(song: String): String {
+            val tmp = File(cacheDir, "song.wav")
+            val secs = NativeEngine.studioExport(tmp.absolutePath)
+            val safe = song.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(' ', '-').ifEmpty { "song" }
+            val name = "$safe-${stamp()}.wav"
             val ok = secs > 0 && saveToMusic(tmp, name)
             return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
         }

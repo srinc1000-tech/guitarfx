@@ -28,7 +28,7 @@ jobs:
       - name: Bundle the web UI into the app
         run: |
           mkdir -p android/app/src/main/assets/www/fonts
-          cp index.html app.js holo.js engine.js style.css icon-192.png crystal.mp4 brain.bin android/app/src/main/assets/www/
+          cp index.html app.js holo.js engine.js studio.js style.css icon-192.png crystal.mp4 brain.bin android/app/src/main/assets/www/
           cp fonts/* android/app/src/main/assets/www/fonts/
           cp -r holozoo android/app/src/main/assets/www/
 
@@ -51,6 +51,7 @@ jobs:
           path: Lobotone.apk
 
       - name: Publish as a release (latest download link)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

@@ -225,7 +225,7 @@ JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_command(JNIEnv*, jclass
 // [inPeak, outPeak, gate, level, bass, high, beat, loopState, pos, len, recLen, layers, redo, bars, target, recording,
 //  sampleRate, latencyMs, running, underruns, wah, pcIn, pcNote]
 JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* env, jclass) {
-  float v[23] = {0};
+  float v[36] = {0};
   std::lock_guard<std::mutex> lk(gLock);
   if (g.engine) {
     const gfx::Meters m = g.engine->meters();
@@ -234,6 +234,10 @@ JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* e
     std::memcpy(v, vals, sizeof(vals));
     v[16] = (float)g.engine->sampleRate();
     v[20] = m.wah; v[21] = m.pcIn; v[22] = m.pcNote;
+    // studio: [23] state, [24] pos, [25..32] track lengths, [33] undo, [34] recT, [35] dirty
+    v[23] = (float)m.stState; v[24] = (float)m.stPos;
+    for (int t = 0; t < gfx::ST_TRACKS; t++) v[25 + t] = (float)g.engine->st.len[t].load();
+    v[33] = (float)m.stUndo; v[34] = (float)m.stRecT; v[35] = (float)m.stDirty;
   }
   if (g.running && g.out && g.in) {
     double lat = 0;
@@ -243,8 +247,8 @@ JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* e
   }
   v[18] = g.running ? 1.f : 0.f;
   v[19] = (float)g.underruns.load();
-  jfloatArray arr = env->NewFloatArray(23);
-  env->SetFloatArrayRegion(arr, 0, 23, v);
+  jfloatArray arr = env->NewFloatArray(36);
+  env->SetFloatArrayRegion(arr, 0, 36, v);
   return arr;
 }
 
@@ -280,6 +284,88 @@ JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_exportLoop(JNIEnv* env,
   if (data.empty()) return -1;
   if (!writeWav(jstr(env, path).c_str(), data, (int)g.engine->sampleRate())) return -1;
   return bars;
+}
+
+// ---------------------------------------------------------------- studio
+// cmd: 1 play, 2 stop, 3 rec (arg = track), 4 seek (arg = sample), 5 clear (arg = track), 6 undo
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_studioCmd(JNIEnv*, jclass, jint cmd, jint arg) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) return JNI_FALSE;
+  gfx::Studio& st = g.engine->st;
+  switch (cmd) {
+    case 1: st.post(gfx::ST_PLAY); return JNI_TRUE;
+    case 2: st.post(gfx::ST_STOP); return JNI_TRUE;
+    case 3: if (st.stateA.load() != 2) st.alloc(arg); st.post(gfx::ST_REC, arg); return JNI_TRUE;
+    case 4: st.post(gfx::ST_SEEK, arg); return JNI_TRUE;
+    case 5: return st.clearTrack(arg) ? JNI_TRUE : JNI_FALSE;
+    case 6: return st.undoTake() ? JNI_TRUE : JNI_FALSE;
+  }
+  return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_studioDrums(JNIEnv* env, jclass, jbyteArray pat, jbyteArray arr) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) g.engine.reset(new gfx::Engine(48000));
+  const int pn = env->GetArrayLength(pat), an = env->GetArrayLength(arr);
+  std::vector<uint8_t> P((size_t)pn), A((size_t)std::max(an, 1));
+  env->GetByteArrayRegion(pat, 0, pn, (jbyte*)P.data());
+  if (an) env->GetByteArrayRegion(arr, 0, an, (jbyte*)A.data());
+  g.engine->st.setDrums(P.data(), pn, A.data(), an);
+}
+
+JNIEXPORT jstring JNICALL Java_com_brainjar_fx_NativeEngine_studioPeaks(JNIEnv* env, jclass, jint t, jint from) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return env->NewStringUTF(g.engine ? g.engine->st.peaks(t, from).c_str() : "");
+}
+
+// writes t0.pcm..t7.pcm (16-bit mono, native byte order) into dir; returns the sample rate
+JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_studioSave(JNIEnv* env, jclass, jstring dirJ, jboolean all) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) return -1;
+  gfx::Studio& st = g.engine->st;
+  const std::string dir = jstr(env, dirJ);
+  const int dirty = st.dirty.exchange(0);
+  for (int t = 0; t < gfx::ST_TRACKS; t++) {
+    const std::string path = dir + "/t" + std::to_string(t) + ".pcm";
+    const int n = st.len[t].load(); const int16_t* B = st.buf[t].load();
+    if (!B || n <= 0) { std::remove(path.c_str()); continue; }
+    if (!all && !((dirty >> t) & 1)) continue;
+    FILE* f = std::fopen(path.c_str(), "wb"); if (!f) { st.dirty.fetch_or(1 << t); continue; }
+    std::fwrite(B, 2, (size_t)n, f); std::fclose(f);
+  }
+  return (jint)g.engine->sampleRate();
+}
+
+// loads t0.pcm..t7.pcm recorded at rate sr (stop the transport first); returns tracks loaded
+JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_studioLoad(JNIEnv* env, jclass, jstring dirJ, jint sr) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) return -1;
+  gfx::Studio& st = g.engine->st;
+  const std::string dir = jstr(env, dirJ);
+  int loaded = 0;
+  for (int t = 0; t < gfx::ST_TRACKS; t++) {
+    const std::string path = dir + "/t" + std::to_string(t) + ".pcm";
+    std::vector<int16_t> data;
+    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+      std::fseek(f, 0, SEEK_END); const long bytes = std::ftell(f); std::fseek(f, 0, SEEK_SET);
+      data.resize((size_t)std::max(0L, bytes / 2));
+      if (!data.empty() && std::fread(data.data(), 2, data.size(), f) != data.size()) data.clear();
+      std::fclose(f);
+    }
+    st.loadTrack(t, data.empty() ? nullptr : data.data(), (int)data.size(), sr);
+    if (!data.empty()) loaded++;
+  }
+  st.resetAfterLoad();
+  return loaded;
+}
+
+// mixdown of the whole song to a WAV file; returns seconds, or -1
+JNIEXPORT jfloat JNICALL Java_com_brainjar_fx_NativeEngine_studioExport(JNIEnv* env, jclass, jstring path) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) return -1;
+  std::vector<float> data = g.engine->st.render();
+  if (data.empty() || !writeWav(jstr(env, path).c_str(), data, (int)g.engine->sampleRate())) return -1;
+  return (float)data.size() / (float)g.engine->sampleRate();
 }
 
 }  // extern "C"

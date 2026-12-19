@@ -224,6 +224,10 @@ const DEFAULTS = {
   master: 0,               // dB  -24..+6
   monitor: true,           // hear live guitar
   bpm: 100, beatsPerBar: 4, metroOn: false, metroVol: 0.5, loopSync: true, loopLevel: 1,
+  // studio (multitrack + drums)
+  stVol0: 0.8, stVol1: 0.8, stVol2: 0.8, stVol3: 0.8, stVol4: 0.8, stVol5: 0.8, stVol6: 0.8, stVol7: 0.8,
+  stMute: 0, stSolo: 0, stArm: 0, stLoop: 0, stLat: 0, songBars: 16,
+  drOn: 1, drVol: 0.7, swing: 0, swingMode: 0, drAud: 0,
 };
 
 // Amp voicings: pre-gain range (dB), stage biases, second-stage gain (dB)
@@ -232,6 +236,303 @@ const AMP_MODELS = [
   { name: 'Crunch', preMax: 32, bias1: 0.20, bias2: 0.1, stage2: 6,  mix2: 1 },
   { name: 'Lead',   preMax: 42, bias1: 0.25, bias2: 0.15, stage2: 16, mix2: 1 },
 ];
+
+// ---------------------------------------------------------------- Studio: drum machine + 8-track recorder
+// Drum sounds are synthesized (no samples).  Noise comes from a 32-bit xorshift so the C++ port
+// produces the same numbers.  C++: studio.hpp mirrors this file line for line.
+const ST_TRACKS = 8, DR_INST = 8, DR_STEPS = 16, DR_PATS = 4, DR_MAXBARS = 512, ST_MAX_SEC = 300, PEAK_BLOCK = 1024;
+const PEAK_ALPH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const q16 = (v) => { v = v > 1 ? 1 : v < -1 ? -1 : v; return Math.floor(v * 32767 + 0.5); };
+
+class DrumKit {
+  constructor(fs) {
+    this.fs = fs; this.seed = 22222;
+    const d = (s) => Math.exp(-1 / (s * fs));
+    this.dkA = d(0.17); this.dkP = d(0.03); this.dkC = d(0.0025);
+    this.dsT = d(0.07); this.dsN = d(0.14); this.dcB = d(0.007); this.dcT = d(0.16);
+    this.dhC = d(0.04); this.dhO = d(0.32); this.dtA = d(0.2); this.dtP = d(0.09); this.dcr = d(1.1);
+    this.sHp = new Biquad(); this.sHp.set('highpass', fs, 1500, 0.7);
+    this.sLp = new Biquad(); this.sLp.set('lowpass', fs, 9000, 0.7);
+    this.cHp = new Biquad(); this.cHp.set('highpass', fs, 900, 1.0);
+    this.cLp = new Biquad(); this.cLp.set('lowpass', fs, 2400, 1.0);
+    this.hHp1 = new Biquad(); this.hHp1.set('highpass', fs, 7000, 0.8);
+    this.hHp2 = new Biquad(); this.hHp2.set('highpass', fs, 7000, 0.8);
+    this.crHp = new Biquad(); this.crHp.set('highpass', fs, 4200, 0.7);
+    this.mInc = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0].map((f) => f * 1.6 / fs);
+    this.mPh = [0, 0, 0, 0, 0, 0];
+    this.kA = 0; this.kP = 0; this.kC = 0; this.kPh = 0;
+    this.sT = 0; this.sN = 0; this.sPh1 = 0; this.sPh2 = 0;
+    this.cOn = false; this.cCnt = 0; this.cV = 0; this.cB = 0; this.cT = 0;
+    this.c1 = Math.floor(0.011 * fs); this.c2 = Math.floor(0.022 * fs);
+    this.hC = 0; this.hO = 0; this.cr = 0;
+    this.tLA = 0; this.tLP = 0; this.tLPh = 0; this.tHA = 0; this.tHP = 0; this.tHPh = 0;
+  }
+  noise() {
+    let x = this.seed;
+    x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0;
+    this.seed = x; return x / 2147483648 - 1;
+  }
+  trigger(inst, v) {
+    switch (inst) {
+      case 0: this.kA = v; this.kP = 1; this.kC = v; this.kPh = 0; break;
+      case 1: this.sT = v; this.sN = v; this.sPh1 = 0; this.sPh2 = 0; break;
+      case 2: this.cOn = true; this.cCnt = 0; this.cV = v; this.cT = 0; break;
+      case 3: this.hC = v; this.hO = 0; break;
+      case 4: this.hO = v; break;
+      case 5: this.tLA = v; this.tLP = 1; this.tLPh = 0; break;
+      case 6: this.tHA = v; this.tHP = 1; this.tHPh = 0; break;
+      case 7: this.cr = v; break;
+    }
+  }
+  process() {
+    let out = 0;
+    if (this.kA > 1e-4) {
+      this.kPh += (48 + 130 * this.kP) / this.fs; if (this.kPh >= 1) this.kPh -= 1;
+      const k = Math.sin(TWO_PI * this.kPh) * this.kA + this.noise() * this.kC * 0.25;
+      out += Math.tanh(1.5 * k) * 0.85;
+      this.kA *= this.dkA; this.kP *= this.dkP; this.kC *= this.dkC;
+    }
+    if (this.sT > 1e-4 || this.sN > 1e-4) {
+      this.sPh1 += 185 / this.fs; if (this.sPh1 >= 1) this.sPh1 -= 1;
+      this.sPh2 += 330 / this.fs; if (this.sPh2 >= 1) this.sPh2 -= 1;
+      const tone = (Math.sin(TWO_PI * this.sPh1) * 0.6 + Math.sin(TWO_PI * this.sPh2) * 0.4) * this.sT;
+      const n = this.sLp.process(this.sHp.process(this.noise())) * this.sN;
+      out += tone * 0.5 + n * 0.9;
+      this.sT *= this.dsT; this.sN *= this.dsN;
+    }
+    if (this.cOn) {
+      const t = this.cCnt;
+      if (t === 0 || t === this.c1 || t === this.c2) this.cB = this.cV;
+      if (t === this.c2) this.cT = this.cV * 0.8;
+      const n = this.cLp.process(this.cHp.process(this.noise()));
+      out += n * (this.cB + this.cT) * 1.6;
+      this.cB *= this.dcB; this.cT *= this.dcT; this.cCnt = t + 1;
+      if (t > this.c2 && this.cT < 1e-4) this.cOn = false;
+    }
+    if (this.hC > 1e-4 || this.hO > 1e-4 || this.cr > 1e-4) {
+      let m = 0;
+      for (let j = 0; j < 6; j++) { let ph = this.mPh[j] + this.mInc[j]; if (ph >= 1) ph -= 1; this.mPh[j] = ph; m += ph < 0.5 ? 1 : -1; }
+      m /= 6;
+      if (this.hC > 1e-4 || this.hO > 1e-4) {
+        const h = this.hHp2.process(this.hHp1.process(0.6 * m + 0.4 * this.noise()));
+        out += h * (this.hC + this.hO) * 1.5;
+        this.hC *= this.dhC; this.hO *= this.dhO;
+      }
+      if (this.cr > 1e-4) {
+        out += this.crHp.process(0.5 * m + 0.5 * this.noise()) * this.cr * 0.6;
+        this.cr *= this.dcr;
+      }
+    }
+    if (this.tLA > 1e-4) {
+      this.tLPh += (92 + 40 * this.tLP) / this.fs; if (this.tLPh >= 1) this.tLPh -= 1;
+      out += Math.sin(TWO_PI * this.tLPh) * this.tLA * 0.9;
+      this.tLA *= this.dtA; this.tLP *= this.dtP;
+    }
+    if (this.tHA > 1e-4) {
+      this.tHPh += (150 + 50 * this.tHP) / this.fs; if (this.tHPh >= 1) this.tHPh -= 1;
+      out += Math.sin(TWO_PI * this.tHPh) * this.tHA * 0.8;
+      this.tHA *= this.dtA; this.tHP *= this.dtP;
+    }
+    return out * 0.7;
+  }
+}
+
+// Swung position of 16th step k, in steps.  mode 0 = 16th swing, 1 = 8th swing (shuffle).
+function swungStep(k, swing, mode) {
+  if (swing <= 0) return k;
+  const r = 0.5 + swing / 6;                    // 0.5 (straight) .. 0.6667 (triplet)
+  const span = mode ? 4 : 2;
+  const base = Math.floor(k / span) * span, u = (k - base) / span;
+  const v = u < 0.5 ? u * 2 * r : r + (u - 0.5) * 2 * (1 - r);
+  return base + v * span;
+}
+
+class Studio {
+  constructor(fs) {
+    this.fs = fs; this.maxLen = Math.floor(ST_MAX_SEC * fs);
+    this.buf = new Array(ST_TRACKS).fill(null); this.len = new Array(ST_TRACKS).fill(0);
+    this.undo = null; this.undoT = -1; this.undoA = 0; this.undoB = 0; this.undoLen = 0;
+    this.state = 0; this.pos = 0; this.startPos = 0;
+    this.recT = -1; this.recStart = 0; this.recA = -1; this.recB = 0; this.recOldLen = 0;
+    this.g = new Array(ST_TRACKS).fill(0); this.tg = new Array(ST_TRACKS).fill(0);
+    this.drG = 0; this.drT = 0; this.sm = coef(0.02, fs);
+    this.kit = new DrumKit(fs);
+    this.pat = new Uint8Array(DR_PATS * DR_INST * DR_STEPS); this.arr = new Uint8Array(DR_MAXBARS); this.nArr = 0;
+    this.nextStep = 0; this.nextT = 0; this.needSync = true;
+    this.fadeN = Math.floor(0.004 * fs); this.dirty = 0;
+    this.stepLen = 1; this.barLen = 1; this.spb = 16; this.L = 0; this.songEnd = 1; this.loop = false; this.aud = 0;
+    this.swing = 0; this.swingMode = 0; this.mute = 0; this.solo = 0; this.arm = 0; this.drOn = true;
+  }
+  update(p, beatLen, bpb) {
+    const stepLen = beatLen / 4;
+    if (stepLen !== this.stepLen || bpb * 4 !== this.spb || p.swing !== this.swing || (p.swingMode | 0) !== this.swingMode || (p.drAud | 0) !== this.aud) this.needSync = true;
+    this.stepLen = stepLen; this.spb = bpb * 4; this.barLen = beatLen * bpb;
+    this.swing = p.swing; this.swingMode = p.swingMode | 0; this.aud = p.drAud | 0;
+    this.L = Math.floor(clamp(p.stLat, 0, 500) * this.fs / 1000 + 0.5);
+    this.songEnd = clamp(p.songBars | 0, 1, DR_MAXBARS) * this.barLen;
+    this.loop = !!p.stLoop; this.mute = p.stMute | 0; this.solo = p.stSolo | 0; this.arm = clamp(p.stArm | 0, 0, ST_TRACKS - 1);
+    this.drOn = !!p.drOn;
+    const v = [p.stVol0, p.stVol1, p.stVol2, p.stVol3, p.stVol4, p.stVol5, p.stVol6, p.stVol7];
+    for (let t = 0; t < ST_TRACKS; t++) {
+      const on = !((this.mute >> t) & 1) && (!this.solo || ((this.solo >> t) & 1));
+      this.tg[t] = on ? v[t] / 32768 : 0;
+    }
+    this.drT = (this.drOn || this.aud) ? p.drVol : 0;
+  }
+  stepTime(k) { return swungStep(k, this.swing, this.swingMode) * this.stepLen; }
+  sync(pos) {
+    let k = pos <= 0 ? 0 : Math.floor(pos / this.stepLen);
+    while (k > 0 && this.stepTime(k - 1) >= pos) k--;
+    while (this.stepTime(k) < pos) k++;
+    this.nextStep = k; this.nextT = this.stepTime(k); this.needSync = false;
+  }
+  setDrums(pat, arr, n) {
+    this.pat.set(pat.subarray(0, this.pat.length));
+    this.nArr = Math.min(n, DR_MAXBARS); this.arr.fill(255); this.arr.set(arr.subarray(0, this.nArr));
+  }
+  hasTrack(t) { return !!this.buf[t]; }
+  alloc(t) {   // C++: done on the UI thread before the record command is queued
+    if (!this.buf[t]) this.buf[t] = new Int16Array(this.maxLen);
+    if (!this.undo) this.undo = new Int16Array(this.maxLen);
+  }
+  command(c, arg) {
+    const s = this.state;
+    if (c === 'play') {
+      if (s === 0) { this.startPos = this.pos; this.state = 1; this.needSync = true; }
+    } else if (c === 'stop') {
+      if (s === 2) this.finishTake();
+      if (s !== 0) { this.state = 0; this.pos = this.startPos; } else { this.pos = 0; this.startPos = 0; }
+      this.needSync = true;
+    } else if (c === 'rec') {
+      if (s === 2) { this.finishTake(); this.state = 1; return; }
+      const t = this.arm;
+      if (!this.buf[t] || !this.undo) return;
+      this.recT = t; this.recA = -1; this.recB = 0; this.recOldLen = this.len[t];
+      if (this.undoT === t || this.undoT >= 0) this.undoT = -1;   // the undo buffer gets reused
+      if (s === 0) {
+        this.startPos = this.pos; this.recStart = this.pos;
+        this.pos = this.pos - Math.floor(this.barLen + 0.5);      // one bar count-in
+        this.needSync = true;
+      } else this.recStart = this.pos;
+      this.state = 2;
+    } else if (c === 'seek') {
+      if (s !== 2) { this.pos = Math.max(0, arg | 0); if (s === 0) this.startPos = this.pos; this.needSync = true; }
+    } else if (c === 'clear') {
+      if (!(s === 2 && this.recT === arg)) { this.len[arg] = 0; this.buf[arg] = null; if (this.undoT === arg) this.undoT = -1; }
+    } else if (c === 'undo') {   // C++: done on the UI thread while stopped
+      if (s === 0 && this.undoT >= 0 && this.buf[this.undoT]) {
+        this.buf[this.undoT].set(this.undo.subarray(this.undoA, this.undoB), this.undoA);
+        this.len[this.undoT] = this.undoLen; this.dirty |= 1 << this.undoT; this.undoT = -1;
+      }
+    }
+  }
+  finishTake() {
+    const t = this.recT;
+    if (t >= 0 && this.recA >= 0) {
+      const B = this.buf[t], U = this.undo, f = Math.min(this.fadeN, this.recB - this.recA);
+      for (let i = 0; i < f; i++) {   // crossfade back into what was there at the punch-out
+        const idx = this.recB - f + i, gm = (i + 1) / f;
+        B[idx] = q16(B[idx] / 32768 * (1 - gm) + U[idx] / 32768 * gm);
+      }
+      this.undoT = t; this.undoA = this.recA; this.undoB = this.recB; this.undoLen = this.recOldLen;
+      if (this.recB > this.len[t]) this.len[t] = this.recB;
+      this.dirty |= 1 << t;
+    }
+    this.recT = -1; this.recA = -1;
+  }
+  tick(x) {
+    let out = 0;
+    const st = this.state;
+    if (st !== 0) {
+      let pos = this.pos;
+      if (this.aud) {
+        if (pos >= this.barLen) { pos = 0; this.needSync = true; }
+      } else if (st === 1 && pos >= this.songEnd) {
+        if (this.loop) { pos = 0; this.needSync = true; } else { this.state = 0; pos = this.startPos; this.needSync = true; }
+      }
+      if (this.state !== 0) {
+        if (this.needSync) this.sync(pos);
+        if (pos >= 0 && (this.drOn || this.aud)) {
+          while (pos >= this.nextT) {
+            const k = this.nextStep, bar = Math.floor(k / this.spb), col = (k - bar * this.spb) % DR_STEPS;
+            const pi = this.aud ? this.aud - 1 : (bar < this.nArr ? this.arr[bar] : 0);
+            if (pi < DR_PATS) {
+              const o = pi * DR_INST * DR_STEPS + col;
+              for (let inst = 0; inst < DR_INST; inst++) { const v = this.pat[o + inst * DR_STEPS]; if (v) this.kit.trigger(inst, v === 2 ? 1 : 0.7); }
+            }
+            this.nextStep = k + 1; this.nextT = this.stepTime(k + 1);
+          }
+        }
+        if (pos >= 0 && !this.aud) {
+          for (let t = 0; t < ST_TRACKS; t++) {
+            const tgt = (st === 2 && t === this.recT && pos >= this.recStart) ? 0 : this.tg[t];
+            const g = this.g[t] += (tgt - this.g[t]) * this.sm;
+            const B = this.buf[t];
+            if (B && pos < this.len[t] && g > 1e-9) out += B[pos] * g;
+          }
+        }
+        if (st === 2) {
+          const w = pos - this.L;
+          if (w >= this.recStart) {
+            if (w >= this.maxLen) { this.finishTake(); this.state = 1; }
+            else {
+              const B = this.buf[this.recT], old = B[w];
+              if (this.recA < 0) this.recA = w;
+              this.undo[w] = old;
+              const i = w - this.recA;
+              const v = i < this.fadeN ? old / 32768 * (1 - i / this.fadeN) + x * (i / this.fadeN) : x;
+              B[w] = q16(v); this.recB = w + 1;
+            }
+          }
+        }
+        this.pos = pos + 1;
+      } else this.pos = pos;
+    }
+    this.drG += (this.drT - this.drG) * this.sm;
+    out += this.kit.process() * this.drG;
+    return out;
+  }
+  peaks(t, from) {
+    const B = this.buf[t], n = Math.ceil(this.len[t] / PEAK_BLOCK);
+    let s = '';
+    for (let b = Math.max(0, from); b < n; b++) {
+      let m = 0; const e = Math.min(this.len[t], (b + 1) * PEAK_BLOCK);
+      for (let i = b * PEAK_BLOCK; i < e; i++) { const a = B[i] < 0 ? -B[i] : B[i]; if (a > m) m = a; }
+      s += PEAK_ALPH[Math.min(63, Math.floor(Math.sqrt(m / 32768) * 64))];
+    }
+    return s;
+  }
+  // offline mixdown: a second studio shares the tracks and drum data and plays the song once
+  render() {
+    const r = new Studio(this.fs);
+    r.buf = this.buf; r.len = this.len.slice(); r.pat = this.pat; r.arr = this.arr; r.nArr = this.nArr;
+    for (const k of ['stepLen', 'barLen', 'spb', 'songEnd', 'swing', 'swingMode', 'drOn', 'mute', 'solo', 'drT']) r[k] = this[k];
+    r.tg = this.tg.slice(); r.g = this.tg.slice(); r.drG = r.drT; r.aud = 0; r.loop = false; r.L = 0;
+    r.state = 1; r.pos = 0; r.startPos = 0; r.needSync = true;
+    const n = Math.floor(this.songEnd) + Math.floor(2 * this.fs), out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let y = r.tick(0); const ay = Math.abs(y);
+      if (ay > 0.8) y = Math.sign(y) * (0.8 + 0.2 * Math.tanh((ay - 0.8) / 0.2));
+      out[i] = y;
+    }
+    return out;
+  }
+  load(tracks, sr) {
+    for (let t = 0; t < ST_TRACKS; t++) {
+      const src = tracks[t];
+      if (!src || !src.length) { this.buf[t] = null; this.len[t] = 0; continue; }
+      const B = new Int16Array(this.maxLen);
+      if (sr === this.fs) { const n = Math.min(src.length, this.maxLen); B.set(src.subarray(0, n)); this.len[t] = n; }
+      else {
+        const ratio = sr / this.fs, n = Math.min(this.maxLen, Math.floor((src.length - 1) / ratio));
+        for (let i = 0; i < n; i++) { const x = i * ratio, j = Math.floor(x), f = x - j; B[i] = Math.floor(src[j] * (1 - f) + src[j + 1] * f + 0.5); }
+        this.len[t] = n;
+      }
+      this.buf[t] = B;
+    }
+    this.undoT = -1; this.pos = 0; this.startPos = 0; this.needSync = true; this.dirty = 0;
+  }
+}
 
 // ---------------------------------------------------------------- Engine core (no Web Audio dependency)
 class GuitarEngineCore {
@@ -289,6 +590,9 @@ class GuitarEngineCore {
     this.maxLoop = Math.floor(60 * fs);           // 60 s first-take buffer.  C++: preallocate everything.
     this.recBuf = new Float32Array(this.maxLoop);
     this.loopClear();
+
+    // studio
+    this.st = new Studio(fs);
 
     // recorder
     this.recOn = false; this.recChunk = new Float32Array(4096); this.recFill = 0;
@@ -367,6 +671,7 @@ class GuitarEngineCore {
 
     this.tMaster = dbToLin(p.master);
     this.beatLen = fs * beatSec;
+    if (this.st) this.st.update(p, this.beatLen, clamp(p.beatsPerBar | 0, 1, 12));
   }
 
   // ---------------------------------------------------------- messages from UI
@@ -377,6 +682,25 @@ class GuitarEngineCore {
       case 'record': this.setRecording(!!msg.on); break;
       case 'exportLoop': this.exportLoop(); break;
       case 'metroReset': this.mSample = 0; this.mLastBeat = -1; break;
+      case 'studio': this.studioMsg(msg); break;
+    }
+  }
+
+  // ---------------------------------------------------------- studio messages
+  studioMsg(m) {
+    const st = this.st;
+    switch (m.cmd) {
+      case 'rec': if (st.state !== 2) st.alloc(st.arm); st.command('rec'); break;
+      case 'play': case 'stop': case 'seek': case 'clear': case 'undo': st.command(m.cmd, m.arg); break;
+      case 'drums': st.setDrums(m.pat, m.arr, m.n); break;
+      case 'peaks': this.post({ type: 'stPeaks', id: m.id, t: m.t, from: m.from, s: st.peaks(m.t, m.from) }); break;
+      case 'dump': {
+        const tracks = st.buf.map((B, t) => (B && st.len[t] ? B.slice(0, st.len[t]) : null));
+        this.post({ type: 'stDump', id: m.id, tracks, sr: this.fs }, tracks.filter(Boolean).map((a) => a.buffer));
+        st.dirty = 0; break;
+      }
+      case 'load': st.load(m.tracks, m.sr); this.post({ type: 'stLoaded', id: m.id }); break;
+      case 'export': { const d = st.render(); this.post({ type: 'stExport', id: m.id, data: d }, [d.buffer]); break; }
     }
   }
 
@@ -597,6 +921,10 @@ class GuitarEngineCore {
       }
       let y = live + loopOut * this.sLoopLvl;
 
+      // --- studio (tracks + drums)
+      const stPos = this.st.pos, stOn = this.st.state !== 0;
+      y += this.st.tick(x);
+
       // --- recorder tap (no click)
       if (this.recOn) {
         this.recChunk[this.recFill++] = y;
@@ -607,9 +935,10 @@ class GuitarEngineCore {
       }
 
       // --- metronome (locked to the loop when synced)
-      if (p.metroOn) {
+      if (p.metroOn || (stOn && stPos < 0)) {
         let beatPos;
-        if (this.syncing() && this.loopBars > 0 && (st === 'play' || st === 'odub')) {
+        if (stOn) beatPos = stPos / this.beatLen;
+        else if (this.syncing() && this.loopBars > 0 && (st === 'play' || st === 'odub')) {
           const loopBeats = this.loopBars * clamp(p.beatsPerBar | 0, 1, 12);
           beatPos = this.lPos / (this.lLen / loopBeats);
         } else {
@@ -618,7 +947,7 @@ class GuitarEngineCore {
         const b = Math.floor(beatPos);
         if (b !== this.mLastBeat) {
           this.mLastBeat = b;
-          this.beat = b % clamp(p.beatsPerBar | 0, 1, 12);
+          const bp = clamp(p.beatsPerBar | 0, 1, 12); this.beat = ((b % bp) + bp) % bp;
           this.clickEnv = 1; this.clickPhase = 0;
           this.clickInc = TWO_PI * (this.beat === 0 ? 1600 : 1000) / this.fs;
         }
@@ -645,6 +974,7 @@ class GuitarEngineCore {
         type: 'meter', inPeak: this.inPeak, outPeak: this.outPeak, gate: this.gGain, beat: this.beat, wah: this.wahU, pcIn: this.pc.midiIn, pcNote: this.pc.target,
         loop: { state: this.lState, pos: this.lPos, len: this.lLen, recLen: this.recLen, layers: this.layers.length,
                 redo: this.redo.length, bars: this.loopBars, target: this.targetLen },
+        st: { state: this.st.state, pos: this.st.pos, lens: this.st.len.slice(), undo: this.st.undoT >= 0, recT: this.st.recT, dirty: this.st.dirty, max: this.st.maxLen },
       });
       this.inPeak = 0; this.outPeak = 0;
     }
@@ -668,4 +998,4 @@ if (typeof registerProcessor === 'function') {
   }
   registerProcessor('guitar-engine', GuitarEngineProcessor);
 }
-if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector };
+if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector, Studio, DrumKit, swungStep };

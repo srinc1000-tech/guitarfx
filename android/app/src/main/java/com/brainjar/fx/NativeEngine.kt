@@ -15,6 +15,12 @@ object NativeEngine {
     @JvmStatic external fun startRecording()
     @JvmStatic external fun stopRecording(path: String): Float
     @JvmStatic external fun exportLoop(path: String): Int
+    @JvmStatic external fun studioCmd(cmd: Int, arg: Int): Boolean
+    @JvmStatic external fun studioDrums(pat: ByteArray, arr: ByteArray)
+    @JvmStatic external fun studioPeaks(track: Int, from: Int): String
+    @JvmStatic external fun studioSave(dir: String, all: Boolean): Int
+    @JvmStatic external fun studioLoad(dir: String, sampleRate: Int): Int
+    @JvmStatic external fun studioExport(path: String): Float
 
     // must match enum Cmd in engine.hpp
     const val LOOP_MAIN = 1
