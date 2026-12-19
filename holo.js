@@ -9,6 +9,7 @@ const Holo = (() => {
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
+  S.auto = true; // face down always shows the hologram (the on/off setting was removed)
   if (S.v !== 3) { S.v = 3; S.flip = true; S.mirror = false; try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} }
   const save = () => { try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} };
 

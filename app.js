@@ -586,6 +586,7 @@ window.onFootStatus = (st) => {
   footStatus = typeof st === 'string' ? JSON.parse(st) : st;
   const s = footStatus.status, t = s === 'connected' ? `Connected: ${footStatus.name || 'MIDI pedal'}` : FOOT_STATUS_TEXT[s] || s;
   $('footStatus').textContent = t; $('footStatus').classList.toggle('ok', s === 'connected');
+  $('footScreenStatus').textContent = s === 'connected' ? t : 'No pedal connected right now. You can still set things up; connect it to try them.';
   const ch = $('footChoose'); ch.innerHTML = '';
   if (s === 'choose') for (const d of footStatus.devices || []) {
     const b = el('button', 'fdev', `<b></b><span>${d.m ? 'Bluetooth MIDI' : d.b ? 'paired with this phone' : 'nearby'}</span>`);
@@ -593,7 +594,7 @@ window.onFootStatus = (st) => {
     b.addEventListener('click', () => { ch.innerHTML = ''; NativeAudio.footConnectTo(d.a); });
     ch.appendChild(b);
   }
-  if (s === 'connected' && !Object.keys(footMap).length) toast('Foot controller connected. Set it up in Settings › Foot controller', 4000);
+  if (s === 'connected' && !Object.keys(footMap).length) toast('Foot controller connected. Set it up in Settings › Program pedal functions', 4000);
 };
 window.onFootMidi = (st, d1, d2) => {
   const t = st & 0xf0, ch = (st & 15) + 1;
@@ -618,6 +619,8 @@ function initFoot() {
   const nativeMidi = NATIVE && window.NativeAudio && NativeAudio.footConnect;
   $('btnFootConnect').textContent = nativeMidi ? 'Connect Bluetooth pedal' : 'Connect MIDI pedal';
   $('btnFootConnect').addEventListener('click', footConnect);
+  $('btnFootProg').addEventListener('click', () => { renderFootList(); $('footScreen').hidden = false; });
+  $('footBack').addEventListener('click', () => { $('footScreen').hidden = true; });
   $('btnFootQuick').addEventListener('click', () => {
     const q = [['loop', 'Press footswitch A'], ['loopStop', 'Press footswitch B'], ['presetPrev', 'Press footswitch C'], ['presetNext', 'Press footswitch D'],
       ['loopUndo', 'Press A + B together (E)'], ['tuner', 'Press C + D together (F)']];
@@ -632,7 +635,7 @@ function initFoot() {
     if (footLearnState || footMap[key]) { e.preventDefault(); footIn({ key, kind: 'key' }); }
   });
   renderFootList();
-  if (nativeMidi) onFootStatus(NativeAudio.footStatus());
+  onFootStatus(nativeMidi ? NativeAudio.footStatus() : footStatus);
 }
 
 // ------------------------------------------------------------------ files
@@ -1047,7 +1050,7 @@ function init() {
   // hologram settings
   Holo.init();
   const hs = Holo.S, pctTxt = (v) => Math.round(v * 100) + '%';
-  $('hAuto').checked = hs.auto; $('hMirror').checked = hs.mirror; $('hFlip').checked = hs.flip;
+  $('hMirror').checked = hs.mirror; $('hFlip').checked = hs.flip;
   [['hSize', 'size'], ['hSpin', 'spin'], ['hReact', 'react']].forEach(([id, k]) => {
     $(id).value = hs[k]; $(id + 'Out').textContent = pctTxt(hs[k]);
     $(id).addEventListener('input', (e) => { hs[k] = Number(e.target.value); $(id + 'Out').textContent = pctTxt(hs[k]); Holo.save(); });
@@ -1063,7 +1066,6 @@ function init() {
     $('maxBright').addEventListener('change', (e) => { store.set('gfx.maxBright', e.target.checked); NativeAudio.setMaxBrightness(e.target.checked); });
     NativeAudio.setMaxBrightness($('maxBright').checked);
   }
-  $('hAuto').addEventListener('change', (e) => { hs.auto = e.target.checked; Holo.save(); Holo.update(); });
   $('hMirror').addEventListener('change', (e) => { hs.mirror = e.target.checked; Holo.save(); Holo.applyTransform(); });
   $('hFlip').addEventListener('change', (e) => { hs.flip = e.target.checked; Holo.save(); Holo.applyTransform(); });
   const preview = () => { $('drawer').classList.remove('open'); $('scrim').hidden = true; Holo.setPreview(true); toast('Tap the screen to exit the hologram', 2000); };

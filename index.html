@@ -98,9 +98,8 @@
     <h3>Foot controller</h3>
     <p class="dim small" id="footStatus">No foot controller connected. Plug one in with USB, or connect over Bluetooth.</p>
     <div id="footChoose" class="footchoose"></div>
-    <div class="row"><button id="btnFootConnect">Connect Bluetooth pedal</button><button id="btnFootQuick">Quick setup A–D</button></div>
-    <p class="dim small">USB pedals connect by themselves when plugged in (use the USB-C adapter). Quick setup asks you to press each footswitch, or tap Learn next to any action.</p>
-    <div id="footList" class="footlist"></div>
+    <div class="row"><button id="btnFootConnect">Connect Bluetooth pedal</button><button id="btnFootProg" class="probtn2">Program pedal functions</button></div>
+    <p class="dim small">USB pedals connect by themselves when plugged in (use the USB-C adapter).</p>
   </section>
   <section>
     <h3>Theme</h3>
@@ -112,7 +111,6 @@
   <section>
     <h3>Hologram (holobox)</h3>
     <label class="chk" id="maxBrightRow" hidden><input type="checkbox" id="maxBright"> Full screen brightness while Loboto-Tone is open</label>
-    <label class="chk"><input type="checkbox" id="hAuto"> Show hologram when the phone is face down</label>
     <label class="chk"><input type="checkbox" id="hMirror"> Mirror left/right</label>
     <label class="chk"><input type="checkbox" id="hFlip"> Invert (upside down, right for a 45° holobox)</label>
     <div class="ctl"><label>Size <output id="hSizeOut"></output></label><input type="range" id="hSize" min="0.4" max="1.15" step="0.01"></div>
@@ -164,6 +162,20 @@
   <section class="dim small"><span id="verLine" class="verline">Loboto-Tone</span> · <a href="https://srinc1000-tech.github.io/guitarfx/privacy.html" target="_blank" rel="noopener" class="privlink">Privacy policy</a></section>
   <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
 </aside>
+
+<!-- pedal functions screen -->
+<div class="overlay footscreen" id="footScreen" hidden>
+  <div class="fsbox">
+    <div class="fshead">
+      <button id="footBack" class="tb icon" aria-label="Back">‹</button>
+      <div class="fstitle">Pedal functions</div>
+      <button id="btnFootQuick">Quick setup A–D</button>
+    </div>
+    <p class="dim small fsnote" id="footScreenStatus"></p>
+    <p class="dim small fsnote">Tap Learn next to an action, then press the footswitch you want for it. Quick setup asks for A, B, C, D and the A+B / C+D combos in turn.</p>
+    <div id="footList" class="footlist"></div>
+  </div>
+</div>
 
 <!-- footswitch learn prompt -->
 <div class="overlay footprompt" id="footPrompt" hidden>
