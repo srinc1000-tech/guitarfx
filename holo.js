@@ -450,23 +450,26 @@ const Holo = (() => {
   const baseCol = (a) => `rgba(52,240,200,${a})`, fireCol = (a) => `rgba(255,120,190,${a})`, coreCol = (a) => `rgba(170,220,255,${a})`;
   const bx = Array.from({ length: BUCKETS * 3 }, () => []);
 
-  // ------------------------------------------------------------------ animal screensaver
-  // Holo Zoo (3D hologram animals) runs in an iframe inside the hologram layer, so it gets the same flip/mirror.
-  let zoo = null, zooOn = false, zooReady = false, zooSince = 0;
+  // ------------------------------------------------------------------ screensaver video
+  // A looping hologram-creatures video inside the hologram layer, so it gets the same flip/mirror.
+  // It pauses while hidden and carries on from where it stopped next time.
+  let zoo = null, zooOn = false, zooSince = 0;
   function ensureZoo() {
     if (zoo || !wrap) return;
-    zoo = document.createElement('iframe'); zoo.className = 'holoZoo'; zoo.tabIndex = -1;
-    zoo.setAttribute('aria-hidden', 'true'); zoo.src = 'holozoo/index.html?embed=1';
+    zoo = document.createElement('video'); zoo.className = 'holoZoo'; zoo.tabIndex = -1;
+    zoo.setAttribute('aria-hidden', 'true'); zoo.muted = true; zoo.loop = true; zoo.playsInline = true; zoo.preload = 'auto';
+    zoo.setAttribute('muted', ''); zoo.setAttribute('playsinline', '');
+    zoo.src = 'screensaver.mp4';
     wrap.appendChild(zoo);
   }
-  addEventListener('message', (e) => {
-    if (e.data && e.data.zooReady) { zooReady = true; if (zoo) zoo.contentWindow.postMessage({ zoo: zooOn }, '*'); }
-  });
   function setZoo(on) {
     if (on === zooOn) return;
     if (on) ensureZoo();
     zooOn = on; zooSince = performance.now();
-    if (zoo) { zoo.classList.toggle('on', on); if (zooReady) zoo.contentWindow.postMessage({ zoo: on }, '*'); }
+    if (!zoo) return;
+    zoo.classList.toggle('on', on);
+    if (on) { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
+    else setTimeout(() => { if (!zooOn) zoo.pause(); }, 1300);   // after the fade-out
   }
 
   function frame(t) {
