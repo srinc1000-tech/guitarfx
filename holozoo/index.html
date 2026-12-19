@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Holo Zoo</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
@@ -266,9 +272,22 @@ function buildUI() {
   b('Flip ↕', S.flipV, () => { S.flipV = !S.flipV; });
   b('Mirror ↔', S.mirror, () => { S.mirror = !S.mirror; });
   b('Names', S.label, () => { S.label = !S.label; });
+  b('Full screen', false, goFull);
 }
 function poke() { ui.classList.remove('hide'); clearTimeout(hideT); hideT = setTimeout(() => ui.classList.add('hide'), 4000); }
-addEventListener('pointerdown', () => { if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide'); });
+// full screen: browsers only allow it after a tap, so the first tap anywhere does it
+// (opened from a home-screen icon, the page already starts full screen thanks to the manifest)
+function goFull() {
+  const d = document.documentElement, fs = d.requestFullscreen || d.webkitRequestFullscreen;
+  if (!document.fullscreenElement && !document.webkitFullscreenElement && fs) {
+    try { const r = fs.call(d, { navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
+  }
+}
+let firstTap = true;
+addEventListener('pointerdown', () => {
+  if (firstTap) { firstTap = false; goFull(); return; }
+  if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide');
+});
 let lock = null;
 async function wake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', wake); wake();
