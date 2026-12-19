@@ -92,12 +92,12 @@ class MainActivity : Activity() {
         web.post { web.evaluateJavascript("window.onNativePermission && window.onNativePermission($ok)", null) }
     }
 
-    /** Copies a WAV from the cache into Music/Lobotone so it shows up in Files and music apps. */
+    /** Copies a WAV from the cache into Music/Loboto-Tone so it shows up in Files and music apps. */
     private fun saveToMusic(tmp: File, name: String): Boolean = try {
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
-            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Lobotone")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Loboto-Tone")
         }
         val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
         if (uri != null) {
@@ -155,6 +155,7 @@ class MainActivity : Activity() {
                 })
                 put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0)
                 if (m.size > 20) put("wah", m[20].toDouble())
+                if (m.size > 22) { put("pcIn", m[21].toDouble()); put("pcNote", m[22].toDouble()) }
             }.toString()
         }
         @JavascriptInterface fun pitch(): Float = NativeEngine.pitch()

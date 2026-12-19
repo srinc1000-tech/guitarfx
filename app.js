@@ -35,6 +35,11 @@ const MODULES = [
   { id: 'jar', name: 'The Jar', sub: 'input · noise gate', toggle: 'gateOn', fsLabel: 'Synapse gate', art: 'jar', controls: [
     { k: 'inputGain', label: 'Brain stem', ...db(-12, 24) },
     { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
+  { id: 'pitch', name: 'Pitch Lobe', sub: 'vocal pitch correct', toggle: 'pcOn', art: 'notescreen',
+    select: { k: 'pcKey', options: ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'].map((n, i) => [i, 'Key of ' + n]) },
+    chan: { k: 'pcScale', options: ['All', 'Major', 'Minor'], hint: ['snap to every note', 'snap to the major scale of the key', 'snap to the minor scale of the key'] }, controls: [
+    { k: 'pcSpeed', label: 'Speed', min: 0, max: 1, step: 0.01, fmt: (v) => (v < 0.02 ? 'Robot' : Math.round(300 * v * v) + ' ms') },
+    { k: 'pcMix', label: 'Blend', ...pct }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
   { id: 'flanger', name: 'Mind Warp', sub: 'flanger', toggle: 'flangerOn', controls: [
@@ -65,9 +70,10 @@ const bound = []; // [{k, apply(v)}] so the UI can refresh when a preset loads
 // ------------------------------------------------------------------ themes
 // Spaux Brain = the original lab names above. Digital Bismuth Fuzz renames modules (same sound, new look).
 const THEMES = {
-  brain:   { brand: 'Lobo<b>tone</b>', title: 'Lobotone', loop: 'Thought Loop', color: '#07090c' },
-  bismuth: { brand: 'Lobo<b>tone</b>', title: 'Lobotone', loop: 'Crystal Loop', color: '#07060c',
+  brain:   { brand: 'Loboto-<b>Tone</b>', title: 'Loboto-Tone', loop: 'Thought Loop', color: '#07090c' },
+  bismuth: { brand: 'Loboto-<b>Tone</b>', title: 'Loboto-Tone', loop: 'Crystal Loop', color: '#07060c',
     mods: {
+      pitch:  { name: 'Perfect Prism',  sub: 'vocal pitch correct' },
       jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
       drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
       flanger: { name: 'Spectral Flange', sub: 'flanger' },
@@ -245,6 +251,7 @@ function buildBoard() {
     if (m.art === 'jar') { p.appendChild(el('div', '', JAR_SVG).firstElementChild); p.appendChild(el('div', '', CRYSTAL_SVG).firstElementChild); }
     if (m.art === 'cone') p.appendChild(el('div', 'cone', '<i></i>'));
     if (m.art === 'treadle') p.appendChild(makeTreadle());
+    if (m.art === 'notescreen') p.appendChild(el('div', 'notescreen', '<b class="nnote">–</b><div class="nbar"><i></i></div><span class="nhint">sing a note</span>'));
     if (m.chan) {
       const row = el('div', 'chan');
       const btns = m.chan.options.map((name, i) => {
@@ -332,6 +339,10 @@ const FACTORY = {
   'High Gain': { ampModel: 2, ampGain: 0.7, bass: 2, mid: -3, treble: 1, presence: 2, cabType: 1, gateThresh: -50, driveOn: true, drive: 0.15, driveTone: 0.6, driveLevel: 0.75, reverbMix: 0.08 },
   'Ambient Swell': { ampModel: 0, ampGain: 0.3, cabType: 0, chorusOn: true, chorusRate: 0.2, chorusDepth: 0.7, chorusMix: 0.5, delayOn: true, delaySync: 0.75, delayFeedback: 0.55, delayTone: 0.4, delayMix: 0.4, reverbOn: true, reverbSize: 0.92, reverbDamp: 0.3, reverbMix: 0.45 },
   'Funky Auto-Wah': { ampModel: 0, ampGain: 0.4, cabType: 0, wahOn: true, wahMode: 0, wahSens: 0.6, wahQ: 0.6, reverbOn: true, reverbMix: 0.12 },
+  'Robot Vocal': { pcOn: true, pcSpeed: 0, pcScale: 0, pcMix: 1, driveOn: false, ampOn: false, cabOn: false, gateOn: true, gateThresh: -50,
+    delayOn: true, delayTime: 260, delayFeedback: 0.2, delayMix: 0.15, reverbOn: true, reverbMix: 0.2 },
+  'Natural Vocal': { pcOn: true, pcSpeed: 0.45, pcScale: 0, pcMix: 1, driveOn: false, ampOn: false, cabOn: false, gateOn: true, gateThresh: -55,
+    reverbOn: true, reverbSize: 0.45, reverbMix: 0.22 },
   'Jet Flanger': { ampModel: 1, ampGain: 0.6, cabType: 1, driveOn: true, drive: 0.35, flangerOn: true, flRate: 0.2, flDepth: 0.85, flRegen: 0.7, flMix: 0.8, reverbMix: 0.12 },
 };
 let userPresets = store.get('gfx.presets', {});
@@ -393,10 +404,10 @@ async function importPresets(file) {
 }
 
 
-// ------------------------------------------------------------------ Lobotone Pro (one-time unlock)
+// ------------------------------------------------------------------ Loboto-Tone Pro (one-time unlock)
 // Free: The Jar, Overdrive, Reverb, Amp + cab, tuner, metronome, looper (30 s loops), hologram, 3 own presets.
-// Pro: flanger, chorus, delay, wah, Digital Bismuth Fuzz theme, unlimited loops and presets, recording, WAV export.
-const PRO_TOGGLES = { flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn' };
+// Pro: vocal pitch correct, flanger, chorus, delay, wah, Digital Bismuth Fuzz theme, unlimited loops and presets, recording, WAV export.
+const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn' };
 const FREE_LOOP_SECONDS = 30, FREE_PRESETS = 3;
 const HAS_BILLING = !!(window.NativeAudio && NativeAudio.proState);
 let proState = HAS_BILLING ? String(NativeAudio.proState()) : 'unavailable'; // pro | free | pending | unavailable
@@ -431,14 +442,14 @@ function updateProUI() {
   fillPresetSelect($('selPreset').value);
 }
 function openUpgrade(why) {
-  $('upWhy').textContent = why || 'Unlock everything in Lobotone';
+  $('upWhy').textContent = why || 'Unlock everything in Loboto-Tone';
   updateProUI(); $('upgrade').hidden = false;
 }
 function closeUpgrade() { $('upgrade').hidden = true; }
 window.onProChanged = (state) => {
   const was = isPro(); proState = String(state);
   updateProUI(); enforceFree();
-  if (!was && isPro()) { closeUpgrade(); toast('Lobotone Pro unlocked. Enjoy!', 3500); }
+  if (!was && isPro()) { closeUpgrade(); toast('Loboto-Tone Pro unlocked. Enjoy!', 3500); }
   else if (proState === 'pending') toast('Payment pending. Pro unlocks when it goes through.', 4000);
 };
 let verTaps = 0, verT = 0;
@@ -598,7 +609,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) listDevices(); });
 
 // ------------------------------------------------------------------ native app backend (Android, Oboe engine)
-// Inside the Lobotone app, window.NativeAudio is the bridge to the low-latency C++ engine.
+// Inside the Loboto-Tone app, window.NativeAudio is the bridge to the low-latency C++ engine.
 // A tiny stand-in for the AudioContext/AudioWorkletNode lets the rest of this file stay the same.
 const NATIVE = !!(window.NativeAudio && NativeAudio.isNative && NativeAudio.isNative());
 let nativeLevels = { level: 0, bass: 0, high: 0 }, nativePoll = 0;
@@ -642,7 +653,7 @@ function nativeSend(msg) {
       break;
     case 'exportLoop': {
       let r = {}; try { r = JSON.parse(NativeAudio.exportLoop(params.bpm)); } catch {}
-      toast(r.empty ? 'Nothing in the looper yet' : r.ok ? `Loop saved to Music › Lobotone › ${r.name}` : 'Could not save the loop', 4000);
+      toast(r.empty ? 'Nothing in the looper yet' : r.ok ? `Loop saved to Music › Loboto-Tone › ${r.name}` : 'Could not save the loop', 4000);
       break;
     }
   }
@@ -650,10 +661,10 @@ function nativeSend(msg) {
 function addNativeTake(r) {
   if (!r.ok) { toast('Could not save the take', 3000); return; }
   const li = document.createElement('li');
-  li.innerHTML = `<div class="trow"><span></span><span class="dim">${Number(r.seconds).toFixed(1)} s</span></div><div class="dim small">Saved in Music › Lobotone</div>`;
+  li.innerHTML = `<div class="trow"><span></span><span class="dim">${Number(r.seconds).toFixed(1)} s</span></div><div class="dim small">Saved in Music › Loboto-Tone</div>`;
   li.querySelector('span').textContent = r.name;
   $('takes').prepend(li); $('noTakes').hidden = true;
-  toast('Take saved to Music › Lobotone', 3000);
+  toast('Take saved to Music › Loboto-Tone', 3000);
 }
 
 // ------------------------------------------------------------------ engine → UI
@@ -672,6 +683,15 @@ function onEngineMessage(e) {
 function onMeter(m) {
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
   lastInLevel = Math.max(m.inPeak || 0, lastInLevel * 0.9);
+  if (m.pcNote != null && params.pcOn) {
+    const ps = document.querySelector('.pedal.pitch .notescreen');
+    if (ps) {
+      const n = Math.round(m.pcNote), has = n >= 0;
+      ps.querySelector('.nnote').textContent = has ? NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1) : '–';
+      ps.style.setProperty('--dev', has && m.pcIn >= 0 ? Math.max(-1, Math.min(1, (m.pcIn - n) * 2)).toFixed(2) : '0');
+      ps.classList.toggle('live', has);
+    }
+  }
   if (m.wah != null) { const wp = document.querySelector('.pedal.wah'); if (wp) wp.style.setProperty('--wah', (params.wahMode | 0) === 2 ? params.wahPos : m.wah); }
   $('mIn').style.width = toPct(m.inPeak) + '%'; $('mOut').style.width = toPct(m.outPeak) + '%';
   if (m.inPeak > 0.98) { $('clipIn').classList.add('on'); clearTimeout(onMeter._c); onMeter._c = setTimeout(() => $('clipIn').classList.remove('on'), 1500); }
@@ -847,7 +867,7 @@ function init() {
   $('upClose').addEventListener('click', closeUpgrade);
   $('btnProDrawer').addEventListener('click', () => openUpgrade());
   $('verLine').addEventListener('click', versionTap);
-  $('verLine').textContent = 'Lobotone ' + (window.NativeAudio && NativeAudio.version ? 'v' + NativeAudio.version() : 'web version');
+  $('verLine').textContent = 'Loboto-Tone ' + (window.NativeAudio && NativeAudio.version ? 'v' + NativeAudio.version() : 'web version');
   if (!isPro() && theme === 'bismuth') theme = 'brain';
   updateProUI(); enforceFree();
   // hologram settings

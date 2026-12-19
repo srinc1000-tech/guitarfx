@@ -6,7 +6,7 @@
  * Porting notes are marked "C++:".
  *
  * Signal chain (mono):
- *   input gain -> noise gate -> wah -> drive pedal -> amp (2 ADAA tube stages + tone stack)
+ *   input gain -> noise gate -> vocal pitch correct -> wah -> drive pedal -> amp (2 ADAA tube stages + tone stack)
  *   -> cabinet sim -> flanger -> chorus -> delay -> reverb -> master
  *   -> looper (records post-FX, plays back mixed in) -> recorder tap -> + metronome -> safety limiter
  */
@@ -84,6 +84,92 @@ class DelayLine {
   }
 }
 
+// ---------------------------------------------------------------- Vocal pitch correction
+// Detects the sung note (YIN on a 4x-decimated copy), snaps it to the nearest note of a key and
+// scale, then shifts the voice with a two-head delay-line pitch shifter. The window is a whole
+// number of pitch periods so the two heads stay in phase (no comb filtering on held notes).
+// Speed 0 = instant snap (robotic), 1 = slow and natural.  ~12-20 ms of latency while on.
+const PC_SCALES = [0xFFF, 0xAB5, 0x5AD];   // chromatic, major (0 2 4 5 7 9 11), natural minor (0 2 3 5 7 8 10)
+class PitchCorrector {
+  constructor(fs) {
+    this.fs = fs;
+    this.D = Math.max(1, Math.round(fs / 11025)); this.dfs = fs / this.D;
+    this.aa1 = new Biquad(); this.aa2 = new Biquad();
+    this.aa1.set('lowpass', fs, 0.4 * this.dfs, 0.54); this.aa2.set('lowpass', fs, 0.4 * this.dfs, 1.31);
+    this.N = 512; this.WIN = 192; this.HOP = 64;
+    this.maxTau = Math.min(this.N - this.WIN - 2, Math.floor(this.dfs / 55));
+    this.minTau = Math.max(2, Math.floor(this.dfs / 1100));
+    this.dbuf = new Float32Array(this.N); this.dw = 0; this.dc = 0; this.hopC = 0;
+    this.frame = new Float64Array(this.N); this.dif = new Float64Array(this.maxTau + 2);
+    this.line = new DelayLine(Math.ceil(0.08 * fs));
+    this.minD = Math.round(0.002 * fs); this.maxWin = Math.floor(0.07 * fs);
+    this.ph = 0.25; this.win = Math.round(0.02 * fs); this.winT = this.win; this.winSm = coef(0.05, fs);
+    this.corr = 0; this.corrT = 0; this.k = 1; this.target = -1; this.midiIn = -1; this.unv = 0;
+    this.unvMax = Math.ceil(0.08 * fs / (this.HOP * this.D));
+    this.key = 0; this.mask = 0xFFF;
+  }
+  set(key, scale, speed) {
+    this.key = (((key | 0) % 12) + 12) % 12;
+    this.mask = PC_SCALES[clamp(scale | 0, 0, 2)];
+    const t = 0.3 * speed * speed;
+    this.k = t < 1e-4 ? 1 : 1 - Math.exp(-1 / (t * this.fs));
+  }
+  allowed(n) { return (this.mask >> ((((n - this.key) % 12) + 12) % 12)) & 1; }
+  snap(m) {
+    if (this.target >= 0 && Math.abs(m - this.target) < 0.65 && this.allowed(this.target)) return this.target;
+    const r = Math.round(m); let best = r, bd = 99;
+    for (let n = r - 2; n <= r + 2; n++) if (this.allowed(n)) { const dd = Math.abs(m - n); if (dd < bd) { bd = dd; best = n; } }
+    return best;
+  }
+  unvoiced() {
+    if (++this.unv >= this.unvMax) { this.corrT = 0; this.target = -1; this.midiIn = -1; }
+  }
+  detect() {
+    const N = this.N, W = this.WIN, T = this.maxTau, f = this.frame, L = W + T;
+    let e = 0;
+    for (let j = 0; j < L; j++) { const v = this.dbuf[(this.dw - L + j + N) & (N - 1)]; f[j] = v; }
+    for (let j = 0; j < W; j++) e += f[j] * f[j];
+    if (e / W < 1e-5) { this.unvoiced(); return; }
+    const d = this.dif; d[0] = 1; let run = 0, best = -1;
+    for (let tau = 1; tau <= T; tau++) {
+      let sum = 0;
+      for (let j = 0; j < W; j++) { const q = f[j] - f[j + tau]; sum += q * q; }
+      run += sum; d[tau] = run > 0 ? (sum * tau) / run : 1;
+    }
+    for (let tau = this.minTau; tau < T; tau++) {
+      if (d[tau] < 0.15) { while (tau + 1 < T && d[tau + 1] < d[tau]) tau++; best = tau; break; }
+    }
+    if (best < 1) { this.unvoiced(); return; }
+    const a = d[best - 1], b = d[best], c = d[best + 1], den = a - 2 * b + c;
+    const t = best + (Math.abs(den) > 1e-12 ? clamp((0.5 * (a - c)) / den, -1, 1) : 0);
+    const hz = this.dfs / t;
+    this.unv = 0;
+    this.midiIn = 69 + 12 * Math.log2(hz / 440);
+    this.target = this.snap(this.midiIn);
+    this.corrT = clamp(this.target - this.midiIn, -2, 2);
+    const period = this.fs / hz;
+    const m = Math.max(1, Math.round((0.01 * this.fs) / period));
+    this.winT = Math.min(this.maxWin, 2 * m * period);
+  }
+  process(x, on) {
+    const y = this.aa2.process(this.aa1.process(x));
+    if (++this.dc >= this.D) {
+      this.dc = 0; this.dbuf[this.dw] = y; this.dw = (this.dw + 1) & (this.N - 1);
+      if (on && ++this.hopC >= this.HOP) { this.hopC = 0; this.detect(); }
+    }
+    this.line.write(x);
+    if (!on) return x;
+    this.corr += (this.corrT - this.corr) * this.k;
+    const ratio = Math.pow(2, this.corr / 12);
+    this.win += (this.winT - this.win) * this.winSm;
+    this.ph += (1 - ratio) / this.win;
+    if (this.ph >= 1) this.ph -= 1; else if (this.ph < 0) this.ph += 1;
+    let p2 = this.ph + 0.5; if (p2 >= 1) p2 -= 1;
+    const s1 = Math.sin(Math.PI * this.ph), g1 = s1 * s1;
+    return this.line.read(this.minD + this.ph * this.win) * g1 + this.line.read(this.minD + p2 * this.win) * (1 - g1);
+  }
+}
+
 // ---------------------------------------------------------------- Freeverb (mono)
 class Comb {
   constructor(n) { this.buf = new Float32Array(n); this.i = 0; this.filt = 0; this.fb = 0.84; this.damp = 0.2; }
@@ -126,6 +212,7 @@ class Reverb {
 const DEFAULTS = {
   inputGain: 0,            // dB  -12..+24
   gateOn: true, gateThresh: -58,          // dB
+  pcOn: false, pcKey: 0, pcScale: 0, pcSpeed: 0.35, pcMix: 1,   // vocal pitch correct: key 0 = C, scale 0 chromatic / 1 major / 2 minor
   wahOn: false, wahMode: 0, wahPos: 0.5, wahSens: 0.6, wahRate: 0.35, wahQ: 0.5,   // mode 0 = auto (envelope), 1 = sweep (LFO), 2 = foot (manual)
   driveOn: false, drive: 0.5, driveTone: 0.5, driveLevel: 0.5,
   ampOn: true, ampModel: 1, ampGain: 0.5, bass: 0, mid: 0, treble: 0, presence: 0, ampVolume: 0.6,
@@ -156,7 +243,7 @@ class GuitarEngineCore {
     this.sIn = 1; this.sPre = 1; this.sStage2 = 1; this.sAmpVol = 1; this.sMaster = 1; this.sLoopLvl = 1;
     this.smooth = coef(0.02, fs);
     // bypass crossfades (0 = bypassed, 1 = on)
-    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0 };
+    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0, pc: 0 };
     this.wCoef = coef(0.015, fs);
 
     // gate
@@ -166,6 +253,9 @@ class GuitarEngineCore {
     // wah (state-variable band-pass, Simper/Zavalishin TPT form)
     this.wahIc1 = 0; this.wahIc2 = 0; this.wahEnv = 0; this.wahPhase = 0; this.wahU = 0.5;
     this.wahAtk = coef(0.004, fs); this.wahRel = coef(0.15, fs); this.wahSm = coef(0.008, fs);
+
+    // vocal pitch correction
+    this.pc = new PitchCorrector(fs);
 
     // flanger
     this.flLine = new DelayLine(Math.ceil(0.012 * fs)); this.flPhase = 0;
@@ -251,6 +341,7 @@ class GuitarEngineCore {
       c[4].set('peaking', fs, 2600, 1.4, 4); c[5].set('lowpass', fs, 4600, 0.9); c[6].set('lowpass', fs, 5200, 0.6);
     }
 
+    this.pc.set(p.pcKey, p.pcScale, p.pcSpeed);
     // wah: LFO 0.1..6 Hz, resonance Q 1.5..9.5, auto-wah sensitivity
     this.wahInc = TWO_PI * (0.1 + 5.9 * p.wahRate * p.wahRate) / fs;
     this.wahK = 1 / (1.5 + 8 * p.wahQ);
@@ -383,7 +474,7 @@ class GuitarEngineCore {
     const tgt = {
       gate: p.gateOn ? 1 : 0, drive: p.driveOn ? 1 : 0, amp: p.ampOn ? 1 : 0, cab: p.cabOn ? 1 : 0,
       chorus: p.chorusOn ? 1 : 0, delay: p.delayOn ? 1 : 0, reverb: p.reverbOn ? 1 : 0, monitor: p.monitor ? 1 : 0,
-      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0,
+      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0, pc: p.pcOn ? 1 : 0,
     };
     const out0 = outputs[0];
     for (let i = 0; i < n; i++) {
@@ -406,6 +497,9 @@ class GuitarEngineCore {
       else if (this.gOpen && this.gEnv < this.gThr * 0.5) this.gOpen = false;
       this.gGain += ((this.gOpen ? 1 : 0) - this.gGain) * (this.gOpen ? this.gAtk : this.gRel);
       x *= 1 - W.gate + W.gate * this.gGain;
+
+      // --- vocal pitch correction
+      { const on = W.pc > 1e-4, y = this.pc.process(x, on); if (on) x += (y - x) * clamp(p.pcMix, 0, 1) * W.pc; }
 
       // --- wah: resonant band-pass swept 380 Hz .. 2.4 kHz by the playing (auto), an LFO (sweep) or the treadle (foot)
       const aw = Math.abs(x);
@@ -548,7 +642,7 @@ class GuitarEngineCore {
     if (this.meterCount >= this.meterEvery) {
       this.meterCount = 0;
       this.post({
-        type: 'meter', inPeak: this.inPeak, outPeak: this.outPeak, gate: this.gGain, beat: this.beat, wah: this.wahU,
+        type: 'meter', inPeak: this.inPeak, outPeak: this.outPeak, gate: this.gGain, beat: this.beat, wah: this.wahU, pcIn: this.pc.midiIn, pcNote: this.pc.target,
         loop: { state: this.lState, pos: this.lPos, len: this.lLen, recLen: this.recLen, layers: this.layers.length,
                 redo: this.redo.length, bars: this.loopBars, target: this.targetLen },
       });
@@ -574,4 +668,4 @@ if (typeof registerProcessor === 'function') {
   }
   registerProcessor('guitar-engine', GuitarEngineProcessor);
 }
-if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage };
+if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector };

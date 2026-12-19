@@ -1,11 +1,11 @@
-/* Lobotone — hologram mode for a 45° Pepper's-ghost box.
+/* Loboto-Tone — hologram mode for a 45° Pepper's-ghost box.
  * Phone face down over the acrylic -> black screen with a rotating, audio-reactive 3D brain.
  * Phone face up -> back to the pedalboard.
  * Everything is drawn on a 2D canvas with a tiny hand-rolled 3D projection (no libraries). */
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Lobotone', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, intro: true };
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)

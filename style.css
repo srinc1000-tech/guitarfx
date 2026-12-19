@@ -1,4 +1,4 @@
-/* Lobotone — retro sci-fi lab console theme (original artwork) */
+/* Loboto-Tone — retro sci-fi lab console theme (original artwork) */
 @font-face { font-family: "Michroma"; src: url("fonts/michroma.woff2") format("woff2"); font-display: swap; } /* SIL Open Font License, see fonts/OFL-michroma.txt */
 :root {
   --bg: #07090c; --panel: #11151b; --line: #26303a; --text: #e6f4f1; --dim: #7f938f;
@@ -568,7 +568,7 @@ body[data-theme="bismuth"] .appname { font-family: "Michroma", var(--disp); lett
 body[data-theme="bismuth"] .appname b { color: inherit; text-shadow: none; }
 @media (max-height: 420px) { .appname { font-size: 26px; margin-bottom: 2px; } }
 
-/* ---------------- Lobotone Pro */
+/* ---------------- Loboto-Tone Pro */
 .propedal .lockcover { position: absolute; inset: 0; z-index: 6; display: flex; align-items: flex-end; justify-content: center; padding: 0 0 38px; border: 0; border-radius: inherit;
   background: linear-gradient(180deg, rgba(5,7,10,0.15), rgba(5,7,10,0.55)); cursor: pointer; }
 .propedal .lockcover b, .probadge, .protag { display: inline-flex; align-items: center; gap: 4px; font-family: var(--disp); font-weight: 900; font-size: 10px; letter-spacing: 2px;
@@ -602,3 +602,20 @@ body[data-theme="bismuth"] .upwhy { color: #c792ff; }
 @media (max-height: 420px) { .upbox { padding: 10px 16px 6px; } .upbox .appname { font-size: 22px; } .upfeat li { padding: 5px 8px; } }
 .propedal .lockcover b { font-size: 13px; padding: 6px 12px; border-radius: 9px; }
 .privlink { color: var(--dim); }
+
+/* ---------------- vocal pitch correct pedal */
+.pedal.pitch { width: 200px; --c1: #f0a93a; --c2: #8a3d12; --kc: #fff0c8; --led: #ffd27a; --ink: #fff7e6;
+  background-image: repeating-linear-gradient(90deg, rgba(0,0,0,0.08) 0 2px, transparent 2px 9px), linear-gradient(165deg, var(--c1), var(--c2)); }
+.pedal.pitch select { margin: 2px 0 4px; }
+.notescreen { position: relative; width: 100%; max-width: 160px; margin: 4px auto 4px; padding: 6px 8px 5px; border-radius: 8px; text-align: center;
+  background: #0b1210; border: 2px solid #000; box-shadow: inset 0 0 14px rgba(0,0,0,0.8); --dev: 0; }
+.notescreen .nnote { display: block; font-family: var(--disp); font-size: 30px; line-height: 1.05; color: #3c4a46; letter-spacing: 1px; }
+.notescreen .nbar { position: relative; height: 6px; margin: 4px 6px 2px; border-radius: 3px; background: linear-gradient(90deg, #ff5a6e, #ffd27a 35%, #34f0c8 50%, #ffd27a 65%, #ff5a6e); opacity: 0.35; }
+.notescreen .nbar i { position: absolute; top: -3px; left: calc(50% + var(--dev) * 50%); width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: #fff; opacity: 0; }
+.notescreen .nhint { font-family: var(--mono); font-size: 8px; letter-spacing: 1px; text-transform: uppercase; color: #7f908b; }
+.pedal.pitch.on .notescreen.live .nnote { color: #34f0c8; text-shadow: 0 0 10px rgba(52,240,200,0.7); }
+.pedal.pitch.on .notescreen.live .nbar { opacity: 1; }
+.pedal.pitch.on .notescreen.live .nbar i { opacity: 1; box-shadow: 0 0 6px #fff; }
+body[data-theme="bismuth"] .pedal.pitch { --iri2: linear-gradient(140deg, #f3d08c, #ff8fd4 50%, #a77cff); --kc: #fff3d1; --led: var(--gold); }
+body[data-theme="bismuth"] .notescreen { background: #0c0818; border-color: #f3d08c; }
+body[data-theme="bismuth"] .pedal.pitch.on .notescreen.live .nnote { color: #f3d08c; text-shadow: 0 0 10px rgba(243,208,140,0.7); }

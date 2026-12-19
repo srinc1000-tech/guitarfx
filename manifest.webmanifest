@@ -1,6 +1,6 @@
 {
-  "name": "Lobotone",
-  "short_name": "Lobotone",
+  "name": "Loboto-Tone",
+  "short_name": "Loboto-Tone",
   "description": "Guitar effects lab: amp, pedals, looper, tuner and metronome",
   "start_url": "./",
   "scope": "./",

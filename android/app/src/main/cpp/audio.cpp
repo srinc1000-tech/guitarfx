@@ -223,9 +223,9 @@ JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_command(JNIEnv*, jclass
 }
 
 // [inPeak, outPeak, gate, level, bass, high, beat, loopState, pos, len, recLen, layers, redo, bars, target, recording,
-//  sampleRate, latencyMs, running, underruns, wah]
+//  sampleRate, latencyMs, running, underruns, wah, pcIn, pcNote]
 JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* env, jclass) {
-  float v[21] = {0};
+  float v[23] = {0};
   std::lock_guard<std::mutex> lk(gLock);
   if (g.engine) {
     const gfx::Meters m = g.engine->meters();
@@ -233,7 +233,7 @@ JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* e
                     (float)m.recLen, (float)m.layers, (float)m.redo, (float)m.bars, (float)m.target, (float)m.recording};
     std::memcpy(v, vals, sizeof(vals));
     v[16] = (float)g.engine->sampleRate();
-    v[20] = m.wah;
+    v[20] = m.wah; v[21] = m.pcIn; v[22] = m.pcNote;
   }
   if (g.running && g.out && g.in) {
     double lat = 0;
@@ -243,8 +243,8 @@ JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_meters(JNIEnv* e
   }
   v[18] = g.running ? 1.f : 0.f;
   v[19] = (float)g.underruns.load();
-  jfloatArray arr = env->NewFloatArray(21);
-  env->SetFloatArrayRegion(arr, 0, 21, v);
+  jfloatArray arr = env->NewFloatArray(23);
+  env->SetFloatArrayRegion(arr, 0, 23, v);
   return arr;
 }
 

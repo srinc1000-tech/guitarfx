@@ -88,6 +88,89 @@ struct DelayLine {
   }
 };
 
+// ---------------------------------------------------------------- Vocal pitch correction (mirrors engine.js)
+struct PitchCorrector {
+  static constexpr int N = 512, WIN = 192, HOP = 64;
+  double fs, dfs; int D;
+  Biquad aa1, aa2;
+  int maxTau, minTau;
+  float dbuf[N] = {0}; int dw = 0, dc = 0, hopC = 0;
+  double frame[N] = {0}; std::vector<double> dif;
+  DelayLine line;
+  double minD, maxWin, ph = 0.25, win, winT, winSm;
+  double corr = 0, corrT = 0, k = 1, target = -1, midiIn = -1; int unv = 0, unvMax;
+  int key = 0, mask = 0xFFF;
+  explicit PitchCorrector(double fs_) : fs(fs_), line((int)std::ceil(0.08 * fs_)) {
+    D = std::max(1, (int)std::lround(fs / 11025)); dfs = fs / D;
+    aa1.set(Bq::LP, fs, 0.4 * dfs, 0.54); aa2.set(Bq::LP, fs, 0.4 * dfs, 1.31);
+    maxTau = std::min(N - WIN - 2, (int)std::floor(dfs / 55));
+    minTau = std::max(2, (int)std::floor(dfs / 1100));
+    dif.assign(maxTau + 2, 0.0);
+    minD = (double)std::lround(0.002 * fs); maxWin = std::floor(0.07 * fs);
+    win = (double)std::lround(0.02 * fs); winT = win; winSm = coefFor(0.05, fs);
+    unvMax = (int)std::ceil(0.08 * fs / (HOP * D));
+  }
+  void set(double keyP, double scaleP, double speed) {
+    static const int scales[3] = {0xFFF, 0xAB5, 0x5AD};
+    key = (((int)keyP % 12) + 12) % 12;
+    mask = scales[(int)clampd((double)(int)scaleP, 0, 2)];
+    const double t = 0.3 * speed * speed;
+    k = t < 1e-4 ? 1.0 : 1.0 - std::exp(-1.0 / (t * fs));
+  }
+  inline int allowed(int n) const { return (mask >> ((((n - key) % 12) + 12) % 12)) & 1; }
+  int snap(double m) const {
+    if (target >= 0 && std::fabs(m - target) < 0.65 && allowed((int)target)) return (int)target;
+    const int r = (int)std::floor(m + 0.5); int best = r; double bd = 99;
+    for (int n = r - 2; n <= r + 2; n++) if (allowed(n)) { const double dd = std::fabs(m - n); if (dd < bd) { bd = dd; best = n; } }
+    return best;
+  }
+  void unvoiced() { if (++unv >= unvMax) { corrT = 0; target = -1; midiIn = -1; } }
+  void detect() {
+    const int W = WIN, T = maxTau, L = W + T;
+    double e = 0;
+    for (int j = 0; j < L; j++) frame[j] = (double)dbuf[(dw - L + j + N) & (N - 1)];
+    for (int j = 0; j < W; j++) e += frame[j] * frame[j];
+    if (e / W < 1e-5) { unvoiced(); return; }
+    double* d = dif.data(); d[0] = 1; double run = 0; int best = -1;
+    for (int tau = 1; tau <= T; tau++) {
+      double sum = 0;
+      for (int j = 0; j < W; j++) { const double q = frame[j] - frame[j + tau]; sum += q * q; }
+      run += sum; d[tau] = run > 0 ? (sum * tau) / run : 1.0;
+    }
+    for (int tau = minTau; tau < T; tau++) {
+      if (d[tau] < 0.15) { while (tau + 1 < T && d[tau + 1] < d[tau]) tau++; best = tau; break; }
+    }
+    if (best < 1) { unvoiced(); return; }
+    const double a = d[best - 1], b = d[best], c = d[best + 1], den = a - 2 * b + c;
+    const double t = best + (std::fabs(den) > 1e-12 ? clampd((0.5 * (a - c)) / den, -1, 1) : 0.0);
+    const double hz = dfs / t;
+    unv = 0;
+    midiIn = 69 + 12 * std::log2(hz / 440);
+    target = snap(midiIn);
+    corrT = clampd(target - midiIn, -2, 2);
+    const double period = fs / hz;
+    const double m = std::max(1.0, (double)std::floor((0.01 * fs) / period + 0.5));
+    winT = std::min(maxWin, 2 * m * period);
+  }
+  inline double process(double x, bool on) {
+    const double y = aa2.process(aa1.process(x));
+    if (++dc >= D) {
+      dc = 0; dbuf[dw] = (float)y; dw = (dw + 1) & (N - 1);
+      if (on && ++hopC >= HOP) { hopC = 0; detect(); }
+    }
+    line.write(x);
+    if (!on) return x;
+    corr += (corrT - corr) * k;
+    const double ratio = std::pow(2.0, corr / 12);
+    win += (winT - win) * winSm;
+    ph += (1 - ratio) / win;
+    if (ph >= 1) ph -= 1; else if (ph < 0) ph += 1;
+    double p2 = ph + 0.5; if (p2 >= 1) p2 -= 1;
+    const double s1 = std::sin(PI * ph), g1 = s1 * s1;
+    return line.read(minD + ph * win) * g1 + line.read(minD + p2 * win) * (1 - g1);
+  }
+};
+
 // ---------------------------------------------------------------- Freeverb (mono)
 struct Comb {
   std::vector<float> buf; size_t i = 0; double filt = 0, fb = 0.84, damp = 0.2;
@@ -130,6 +213,7 @@ struct Reverb {
 // ---------------------------------------------------------------- parameters (same keys/defaults as engine.js)
 #define GFX_PARAMS(X) \
   X(inputGain, 0) X(gateOn, 1) X(gateThresh, -58) \
+  X(pcOn, 0) X(pcKey, 0) X(pcScale, 0) X(pcSpeed, 0.35) X(pcMix, 1) \
   X(wahOn, 0) X(wahMode, 0) X(wahPos, 0.5) X(wahSens, 0.6) X(wahRate, 0.35) X(wahQ, 0.5) \
   X(driveOn, 0) X(drive, 0.5) X(driveTone, 0.5) X(driveLevel, 0.5) \
   X(ampOn, 1) X(ampModel, 1) X(ampGain, 0.5) X(bass, 0) X(mid, 0) X(treble, 0) X(presence, 0) X(ampVolume, 0.6) \
@@ -195,7 +279,7 @@ struct SpscRing {
 };
 
 struct Meters {
-  float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0, wah = 0.5f;
+  float inPeak = 0, outPeak = 0, gate = 0, level = 0, bass = 0, high = 0, wah = 0.5f, pcIn = -1, pcNote = -1;
   int beat = 0, loopState = 0, pos = 0, len = 0, recLen = 0, layers = 0, redo = 0, bars = 0, target = 0, recording = 0;
 };
 
@@ -206,7 +290,7 @@ class Engine {
   static constexpr double MAX_LOOP_SEC = 45.0;
 
   explicit Engine(double fs)
-      : fs(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
+      : fs(fs), pc(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
     for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
     smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
     gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
@@ -279,16 +363,16 @@ class Engine {
     int c; while (cmds.pop(c)) handleCommand(c);
 
     const double sm = smooth, wc = wCoef;
-    const double tgt[10] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
+    const double tgt[11] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
                              p[P_chorusOn] ? 1.0 : 0.0, p[P_delayOn] ? 1.0 : 0.0, p[P_reverbOn] ? 1.0 : 0.0, p[P_monitor] ? 1.0 : 0.0,
-                             p[P_wahOn] ? 1.0 : 0.0, p[P_flangerOn] ? 1.0 : 0.0 };
+                             p[P_wahOn] ? 1.0 : 0.0, p[P_flangerOn] ? 1.0 : 0.0, p[P_pcOn] ? 1.0 : 0.0 };
     double& Wgate = W[0]; double& Wdrive = W[1]; double& Wamp = W[2]; double& Wcab = W[3];
     double& Wchorus = W[4]; double& Wdelay = W[5]; double& Wreverb = W[6]; double& Wmon = W[7];
-    double& Wwah = W[8]; double& Wfl = W[9];
+    double& Wwah = W[8]; double& Wfl = W[9]; double& Wpc = W[10];
     const int bpb = (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12);
 
     for (int i = 0; i < n; i++) {
-      for (int k = 0; k < 10; k++) W[k] += (tgt[k] - W[k]) * wc;
+      for (int k = 0; k < 11; k++) W[k] += (tgt[k] - W[k]) * wc;
       sIn += (tIn - sIn) * sm;
       sPre += (tPre - sPre) * sm;
       sAmpVol += (tAmpVol - sAmpVol) * sm;
@@ -307,6 +391,9 @@ class Engine {
       else if (gOpen && gEnv < gThr * 0.5) gOpen = false;
       gGain += ((gOpen ? 1.0 : 0.0) - gGain) * (gOpen ? gAtk : gRel);
       x *= 1 - Wgate + Wgate * gGain;
+
+      // vocal pitch correction
+      { const bool on = Wpc > 1e-4; const double y = pc.process(x, on); if (on) x += (y - x) * clampd(p[P_pcMix], 0, 1) * Wpc; }
 
       // wah: resonant band-pass swept 380 Hz .. 2.4 kHz by envelope (auto), LFO (sweep) or treadle (foot)
       const double aw = std::fabs(x);
@@ -436,7 +523,7 @@ class Engine {
     if (meterCount >= meterEvery) {
       meterCount = 0;
       Meters m;
-      m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat; m.wah = (float)wahU;
+      m.inPeak = (float)inPeak; m.outPeak = (float)outPeak; m.gate = (float)gGain; m.beat = beat; m.wah = (float)wahU; m.pcIn = (float)pc.midiIn; m.pcNote = (float)pc.target;
       m.loopState = lState; m.pos = lPos; m.len = lLen; m.recLen = recLen; m.layers = nLayers; m.redo = nRedo;
       m.bars = loopBars; m.target = targetLen; m.recording = recOn ? 1 : 0;
       m.level = (float)std::sqrt(lvlRms); m.bass = (float)std::sqrt(lvlBass); m.high = (float)std::sqrt(lvlHigh);
@@ -466,12 +553,13 @@ class Engine {
   std::array<std::atomic<int>, MAX_LAYERS> slotState{};
 
   double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
-  double W[10] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0}; double wCoef = 0;
+  double W[11] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0}; double wCoef = 0;
   double tIn = 1, gThr = 0, drGain = 1, drLevel = 1, tPre = 1, tStage2 = 1, mix2 = 0, tAmpVol = 1, tMaster = 1;
   double gEnv = 0, gGain = 1; bool gOpen = false; double gRel = 0, gEnvRel = 0, gAtk = 0;
   Biquad drHp, drMid, drLp; TubeStage drStage{0.05};
   Biquad ampHp, ampInter, ampInterHp, toneB, toneM, toneT, toneP; TubeStage ampStage1{0.2}, ampStage2{0.1};
   Biquad cab[7];
+  PitchCorrector pc;
   double wahIc1 = 0, wahIc2 = 0, wahEnv = 0, wahPhase = 0, wahU = 0.5, wahAtk = 0, wahRel = 0, wahSm = 0, wahInc = 0, wahK = 0.1, wahSensMul = 1;
   DelayLine flLine; double flPhase = 0, flInc = 0, flFb = 0;
   DelayLine chLine; double chPhase = 0, chInc = 0;
@@ -525,6 +613,7 @@ class Engine {
       cab[2].set(Bq::PEAK, fs, 110, 1.6, 5); cab[3].set(Bq::PEAK, fs, 400, 1.0, -3);
       cab[4].set(Bq::PEAK, fs, 2600, 1.4, 4); cab[5].set(Bq::LP, fs, 4600, 0.9); cab[6].set(Bq::LP, fs, 5200, 0.6);
     }
+    pc.set(p[P_pcKey], p[P_pcScale], p[P_pcSpeed]);
     wahInc = TWO_PI * (0.1 + 5.9 * p[P_wahRate] * p[P_wahRate]) / fs;
     wahK = 1 / (1.5 + 8 * p[P_wahQ]);
     wahSensMul = 2 + 40 * p[P_wahSens] * p[P_wahSens];
