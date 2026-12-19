@@ -105,6 +105,7 @@ function applyTheme(t) {
   LOOP_LABEL.empty = T.loop; if (typeof updateLooper === 'function' && $('lLabel')) updateLooper(loopInfo);
   document.querySelectorAll('[data-pick-theme]').forEach((b) => b.classList.toggle('sel', b.dataset.pickTheme === theme));
   if (typeof Holo !== 'undefined') { Holo.setTheme(theme); const hc = $('hCap'); if (hc) hc.value = theme === 'bismuth' ? Holo.S.caption2 : Holo.S.caption; }
+  if ($('footList') && $('footList').childElementCount) renderFootList();
 }
 
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -460,6 +461,164 @@ function versionTap() { // 7 quick taps on the version line = developer unlock o
   const on = !store.get('gfx.devPro', false); store.set('gfx.devPro', on);
   toast(on ? 'Developer unlock: Pro is on for this device' : 'Developer unlock off', 3000);
   updateProUI(); enforceFree(); if (!isPro() && theme === 'bismuth') applyTheme('brain');
+}
+
+// ------------------------------------------------------------------ foot controller
+// Any MIDI footswitch (USB or Bluetooth, e.g. M-VAVE Chocolate) or a pedal in keyboard mode.
+// Nothing is hard-coded: each action learns whatever its footswitch sends.
+const FOOT_FIXED = [
+  ['loop', 'Looper: record / play / overdub'], ['loopStop', 'Looper: stop / play'], ['loopUndo', 'Looper: undo'],
+  ['loopClear', 'Looper: clear'], ['presetNext', 'Next preset'], ['presetPrev', 'Previous preset'],
+  ['tuner', 'Tuner on / off'], ['tap', 'Tap tempo'], ['metro', 'Metronome on / off'], ['rec', 'Record a take'],
+];
+const footActions = () => [...FOOT_FIXED, ...MODULES.map((m) => ['pedal:' + m.id, (m.$ ? m.$.name.textContent : m.name) + ' on / off'])];
+const footLabel = (a) => (footActions().find((x) => x[0] === a) || [a, a])[1];
+let footMap = store.get('gfx.foot', {});        // input key -> action
+let footCC = store.get('gfx.footCC', {});       // CC key -> 'm' (momentary: act on press only) | 't' (toggle: act on every message)
+let footLearnState = null, footLast = {}, footQueue = null, footStatus = { status: 'none', name: '' };
+const keyName = (k) => {
+  const [kind, ch, n] = k.split(':');
+  if (kind === 'key') return 'Key ' + ch.replace(/^Key|^Digit/, '');
+  return (kind === 'cc' ? 'CC ' : kind === 'pc' ? 'PC ' : 'Note ') + n + (ch !== '1' ? ` · ch ${ch}` : '');
+};
+function saveFoot() { store.set('gfx.foot', footMap); store.set('gfx.footCC', footCC); renderFootList(); }
+function footIn(ev) {
+  if (footLearnState) { learnFeed(ev); return; }
+  const a = footMap[ev.key];
+  if (!a) return;
+  if (ev.kind === 'cc' && footCC[ev.key] === 'm' && ev.val === 0) return; // footswitch released
+  const now = performance.now();
+  if (now - (footLast[ev.key] || 0) < 90) return;                          // contact bounce
+  footLast[ev.key] = now;
+  runFoot(a);
+}
+function runFoot(a) {
+  const flash = (t) => toast('🦶 ' + t, 900);
+  if (a.startsWith('pedal:')) {
+    const id = a.slice(6), m = MODULES.find((x) => x.id === id);
+    const fs = document.querySelector(`.pedal.${id} .fs:not(.fs2)`);
+    if (!fs || !m) return;
+    fs.click();
+    if (!PRO_TOGGLES[id] || isPro()) flash(footLabel(a).replace(' on / off', '') + (params[m.toggle] ? ' on' : ' off'));
+    return;
+  }
+  switch (a) {
+    case 'loop': loopCmd('main'); break;
+    case 'loopStop': loopCmd('stop'); break;
+    case 'loopUndo': loopCmd('undo'); flash('Undo'); break;
+    case 'loopClear': if (ctx) { send({ type: 'loop', cmd: 'clear' }); flash('Loop cleared'); } else loopCmd('clear'); break;
+    case 'presetNext': case 'presetPrev': {
+      const sel = $('selPreset'), opts = [...sel.options].filter((o) => o.value && !o.disabled && !o.textContent.startsWith('🔒'));
+      if (!opts.length) return;
+      let i = opts.findIndex((o) => o.value === sel.value);
+      i = a === 'presetNext' ? (i + 1) % opts.length : (i <= 0 ? opts.length - 1 : i - 1);
+      sel.value = opts[i].value; loadPreset(opts[i].value); flash(opts[i].textContent);
+      break;
+    }
+    case 'tuner': if ($('tuner').hidden) openTuner(); else closeTuner(); break;
+    case 'tap': $('btnTap').click(); break;
+    case 'metro': { const c = $('metroOn'); c.checked = !c.checked; c.dispatchEvent(new Event('change')); flash('Metronome ' + (c.checked ? 'on' : 'off')); break; }
+    case 'rec': $('btnRec').click(); break;
+  }
+}
+// learn: the next footswitch pressed is assigned to the action
+function footLearn(actions) { footQueue = actions; nextLearn(); }
+function nextLearn() {
+  clearTimeout(footLearnState && footLearnState.t);
+  if (!footQueue || !footQueue.length) { footLearnState = null; footQueue = null; $('footPrompt').hidden = true; return; }
+  const [action, hint] = footQueue[0];
+  footLearnState = { action, first: null, t: 0, release: false };
+  $('fpHint').textContent = hint || 'Press a footswitch';
+  $('fpAction').textContent = footLabel(action);
+  $('fpStep').textContent = footQueue.total > 1 ? `${footQueue.total - footQueue.length + 1} of ${footQueue.total}` : '';
+  $('footPrompt').hidden = false;
+}
+function learnFeed(ev) {
+  const L = footLearnState;
+  if (!L.first) {
+    if (ev.kind === 'cc' && ev.val === 0) return; // a release left over from before
+    L.first = ev;
+    $('fpHint').textContent = 'Got ' + keyName(ev.key) + '…';
+    L.t = setTimeout(finishLearn, ev.kind === 'cc' ? 700 : 150);
+  } else if (ev.key === L.first.key && ev.kind === 'cc' && ev.val === 0) L.release = true;
+}
+function finishLearn() {
+  const L = footLearnState, k = L.first.key;
+  for (const key in footMap) if (footMap[key] === L.action) delete footMap[key]; // one switch per action
+  footMap[k] = L.action;
+  if (L.first.kind === 'cc') footCC[k] = L.release ? 'm' : 't';
+  saveFoot(); toast(`${keyName(k)} → ${footLabel(L.action)}`, 1600);
+  footQueue.shift(); nextLearn();
+}
+function renderFootList() {
+  const host = $('footList'); if (!host) return;
+  const byAction = {}; for (const k in footMap) byAction[footMap[k]] = k;
+  host.innerHTML = '';
+  for (const [a, label] of footActions()) {
+    const row = el('div', 'frow' + (byAction[a] ? ' set' : ''));
+    row.append(el('span', 'fname', label), el('span', 'fkey', byAction[a] ? keyName(byAction[a]) : '–'));
+    const b = el('button', 'sm', 'Learn');
+    b.addEventListener('click', () => { const q = [[a, 'Press the footswitch to use']]; q.total = 1; footLearn(q); });
+    row.append(b);
+    const x = el('button', 'sm fx', '✕'); x.title = 'Remove'; x.disabled = !byAction[a];
+    x.addEventListener('click', () => { delete footMap[byAction[a]]; saveFoot(); });
+    row.append(x);
+    host.appendChild(row);
+  }
+}
+const FOOT_STATUS_TEXT = {
+  none: 'No foot controller connected. Plug one in with USB, or connect over Bluetooth.',
+  unsupported: 'This phone does not support MIDI devices.',
+  scanning: 'Looking for a Bluetooth MIDI pedal… make sure it is switched on.',
+  connecting: 'Connecting…',
+  notfound: 'No Bluetooth MIDI pedal found. Switch it on, make sure no other phone or app is connected to it, and try again.',
+  btoff: 'Bluetooth is off. Turn it on and try again.', nobt: 'This phone has no Bluetooth.',
+  noperm: 'Loboto-Tone needs the Nearby devices permission to find Bluetooth pedals.', scanfail: 'Bluetooth search failed. Try again.',
+};
+window.onFootStatus = (st) => {
+  footStatus = typeof st === 'string' ? JSON.parse(st) : st;
+  const s = footStatus.status, t = s === 'connected' ? `Connected: ${footStatus.name || 'MIDI pedal'}` : FOOT_STATUS_TEXT[s] || s;
+  $('footStatus').textContent = t; $('footStatus').classList.toggle('ok', s === 'connected');
+  if (s === 'connected' && !Object.keys(footMap).length) toast('Foot controller connected. Set it up in Settings › Foot controller', 4000);
+};
+window.onFootMidi = (st, d1, d2) => {
+  const t = st & 0xf0, ch = (st & 15) + 1;
+  if (t === 0xb0) footIn({ key: `cc:${ch}:${d1}`, kind: 'cc', val: d2 });
+  else if (t === 0xc0) footIn({ key: `pc:${ch}:${d1}`, kind: 'pc' });
+  else if (t === 0x90 && d2 > 0) footIn({ key: `note:${ch}:${d1}`, kind: 'note' });
+};
+async function footConnect() {
+  if (NATIVE && NativeAudio.footConnect) { NativeAudio.footConnect(); return; }
+  if (!navigator.requestMIDIAccess) { toast('This browser cannot use MIDI pedals. Use the Android app, or set the pedal to keyboard mode.', 4500); return; }
+  try {
+    const acc = await navigator.requestMIDIAccess();
+    const hook = () => {
+      let n = 0, name = '';
+      acc.inputs.forEach((i) => { i.onmidimessage = (e) => onFootMidi(e.data[0], e.data[1] || 0, e.data[2] || 0); n++; name = i.name; });
+      onFootStatus(n ? { status: 'connected', name } : { status: 'none' });
+    };
+    acc.onstatechange = hook; hook();
+  } catch { toast('MIDI access was blocked', 3000); }
+}
+function initFoot() {
+  const nativeMidi = NATIVE && window.NativeAudio && NativeAudio.footConnect;
+  $('btnFootConnect').textContent = nativeMidi ? 'Connect Bluetooth pedal' : 'Connect MIDI pedal';
+  $('btnFootConnect').addEventListener('click', footConnect);
+  $('btnFootQuick').addEventListener('click', () => {
+    const q = [['loop', 'Press footswitch A'], ['loopStop', 'Press footswitch B'], ['presetPrev', 'Press footswitch C'], ['presetNext', 'Press footswitch D'],
+      ['loopUndo', 'Press A + B together (E)'], ['tuner', 'Press C + D together (F)']];
+    q.total = q.length; footLearn(q);
+  });
+  $('fpSkip').addEventListener('click', () => { if (footQueue) { footQueue.shift(); nextLearn(); } });
+  $('fpCancel').addEventListener('click', () => { footQueue = []; nextLearn(); });
+  // keyboard-mode pedals (and computer keyboards): only keys that are learned, or while learning
+  document.addEventListener('keydown', (e) => {
+    if (e.repeat || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    const key = 'key:' + e.code;
+    if (footLearnState || footMap[key]) { e.preventDefault(); footIn({ key, kind: 'key' }); }
+  });
+  renderFootList();
+  if (nativeMidi) onFootStatus(NativeAudio.footStatus());
 }
 
 // ------------------------------------------------------------------ files
@@ -870,6 +1029,7 @@ function init() {
   $('verLine').textContent = 'Loboto-Tone ' + (window.NativeAudio && NativeAudio.version ? 'v' + NativeAudio.version() : 'web version');
   if (!isPro() && theme === 'bismuth') theme = 'brain';
   updateProUI(); enforceFree();
+  initFoot();
   // hologram settings
   Holo.init();
   const hs = Holo.S, pctTxt = (v) => Math.round(v * 100) + '%';

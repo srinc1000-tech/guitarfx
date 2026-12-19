@@ -619,3 +619,25 @@ body[data-theme="bismuth"] .upwhy { color: #c792ff; }
 body[data-theme="bismuth"] .pedal.pitch { --iri2: linear-gradient(140deg, #f3d08c, #ff8fd4 50%, #a77cff); --kc: #fff3d1; --led: var(--gold); }
 body[data-theme="bismuth"] .notescreen { background: #0c0818; border-color: #f3d08c; }
 body[data-theme="bismuth"] .pedal.pitch.on .notescreen.live .nnote { color: #f3d08c; text-shadow: 0 0 10px rgba(243,208,140,0.7); }
+
+/* ---------------- foot controller */
+#footStatus.ok { color: var(--fluid); }
+.footlist { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.frow { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.frow .fname { color: var(--dim); }
+.frow.set .fname { color: var(--text, #e8f4f2); }
+.frow .fkey { font-family: var(--mono); font-size: 11px; color: var(--dim); min-width: 52px; text-align: right; }
+.frow.set .fkey { color: var(--fluid); }
+.frow button.sm { padding: 4px 9px; font-size: 11px; }
+.frow button.fx { padding: 4px 7px; }
+.footprompt { z-index: 50; }
+.fpbox { text-align: center; background: rgba(12,16,21,0.94); border: 2px solid var(--fluid); border-radius: 16px; padding: 16px 28px; box-shadow: 0 0 30px rgba(52,240,200,0.25); min-width: 320px; }
+.fpstep { font-family: var(--mono); font-size: 11px; color: var(--dim); letter-spacing: 1px; min-height: 14px; }
+.fpicon { font-size: 40px; line-height: 1.2; animation: fpPulse 1s ease-in-out infinite; }
+@keyframes fpPulse { 50% { transform: translateY(4px) scale(0.94); } }
+.fphint { font-family: var(--disp); font-size: 20px; letter-spacing: 2px; text-transform: uppercase; color: var(--fluid); margin: 4px 0; }
+.fpaction { color: var(--dim); margin-bottom: 12px; }
+.fpaction b { color: #fff; }
+.fpbox .row { justify-content: center; gap: 10px; }
+body[data-theme="bismuth"] .fpbox { border-color: #c792ff; box-shadow: 0 0 30px rgba(199,146,255,0.25); }
+body[data-theme="bismuth"] .fphint, body[data-theme="bismuth"] .frow.set .fkey, body[data-theme="bismuth"] #footStatus.ok { color: #f3d08c; }

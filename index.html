@@ -94,6 +94,13 @@
     <p class="dim small" id="proStatus"></p>
     <button id="btnProDrawer" class="probtn">See what Pro adds</button>
   </section>
+  <section class="footsec">
+    <h3>Foot controller</h3>
+    <p class="dim small" id="footStatus">No foot controller connected. Plug one in with USB, or connect over Bluetooth.</p>
+    <div class="row"><button id="btnFootConnect">Connect Bluetooth pedal</button><button id="btnFootQuick">Quick setup A–D</button></div>
+    <p class="dim small">USB pedals connect by themselves when plugged in (use the USB-C adapter). Quick setup asks you to press each footswitch, or tap Learn next to any action.</p>
+    <div id="footList" class="footlist"></div>
+  </section>
   <section>
     <h3>Theme</h3>
     <div class="row themerow">
@@ -154,6 +161,17 @@
   <section class="dim small"><span id="verLine" class="verline">Loboto-Tone</span> · <a href="https://srinc1000-tech.github.io/guitarfx/privacy.html" target="_blank" rel="noopener" class="privlink">Privacy policy</a></section>
   <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
 </aside>
+
+<!-- footswitch learn prompt -->
+<div class="overlay footprompt" id="footPrompt" hidden>
+  <div class="fpbox">
+    <div class="fpstep" id="fpStep"></div>
+    <div class="fpicon">🦶</div>
+    <div class="fphint" id="fpHint">Press a footswitch</div>
+    <div class="fpaction">for <b id="fpAction"></b></div>
+    <div class="row"><button id="fpSkip">Skip</button><button id="fpCancel">Done</button></div>
+  </div>
+</div>
 
 <!-- Pro upgrade sheet -->
 <div class="overlay upgrade" id="upgrade" hidden>

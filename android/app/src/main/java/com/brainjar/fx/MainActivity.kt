@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var wantAudio = false
     private lateinit var billing: Billing
+    private lateinit var foot: FootMidi
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,9 +62,11 @@ class MainActivity : Activity() {
         billing = Billing(this) { state ->
             web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }
         }
+        foot = FootMidi(this) { code -> web.post { web.evaluateJavascript(code, null) } }
         web.addJavascriptInterface(Bridge(), "NativeAudio")
         setContentView(web)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        foot.start()
     }
 
     private fun hideSystemBars() {
@@ -79,6 +82,8 @@ class MainActivity : Activity() {
         if (hasFocus) hideSystemBars()
     }
 
+    override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
+
     // stop audio when the app leaves the screen, resume when it comes back
     override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop() }
     override fun onStart() {
@@ -88,6 +93,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == FootMidi.PERM_REQUEST) {
+            foot.onPermissionResult(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
+            return
+        }
         val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         web.post { web.evaluateJavascript("window.onNativePermission && window.onNativePermission($ok)", null) }
     }
@@ -118,6 +127,10 @@ class MainActivity : Activity() {
         @JavascriptInterface fun proPrice(): String = billing.price
         @JavascriptInterface fun buyPro(): String = billing.buy()
         @JavascriptInterface fun restorePro() = billing.refresh()
+
+        // ---- foot controller (USB / Bluetooth MIDI)
+        @JavascriptInterface fun footStatus(): String = foot.statusJson()
+        @JavascriptInterface fun footConnect() { runOnUiThread { foot.connect() } }
 
         /** "ok", "permission" (asked; page gets onNativePermission), or "error" */
         @JavascriptInterface fun start(): String {
