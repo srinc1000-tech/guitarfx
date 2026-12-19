@@ -7,912 +7,272 @@
 <title>Holo Zoo</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #stage { transform-origin: 50% 50%; }
+  canvas { position: fixed; inset: 0; width: 100% !important; height: 100% !important; display: block; }
   .scan { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: multiply;
-    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, rgba(0,0,0,0) 1px 3px); }
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0 1px, rgba(0,0,0,0) 1px 3px); }
+  #label { position: fixed; left: 0; right: 0; bottom: 6%; text-align: center; font: 600 2.6vmin ui-monospace, Menlo, monospace;
+    letter-spacing: .35em; color: #7ff3ff; text-shadow: 0 0 10px #22d8ff; opacity: .8; pointer-events: none; transition: opacity 1.2s; }
   #ui { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
-    max-width: 96vw; padding: 10px 12px; border-radius: 14px; background: rgba(4,14,18,0.82); border: 1px solid #1d4b52;
-    font: 600 13px/1 system-ui, -apple-system, Roboto, sans-serif; color: #bff7ff; transition: opacity .4s; }
+    max-width: 96vw; padding: 10px 12px; border-radius: 14px; background: rgba(4,14,18,0.85); border: 1px solid #1d4b52;
+    font: 600 13px/1 system-ui, -apple-system, Roboto, sans-serif; color: #bff7ff; transition: opacity .4s; z-index: 5; }
   #ui.hide { opacity: 0; pointer-events: none; }
   #ui button { font: inherit; color: inherit; background: #0b2329; border: 1px solid #22606a; border-radius: 9px; padding: 9px 12px; }
   #ui button.on { background: #36e6ff; color: #02141a; border-color: #36e6ff; }
-  #ui .sep { width: 1px; background: #22606a; margin: 0 2px; }
-  #hint { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); font: 600 12px system-ui, sans-serif; color: #5fdcef; opacity: .7; transition: opacity 1s; pointer-events: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #5fdcef; font: 600 14px ui-monospace, monospace; letter-spacing: .3em; }
 </style>
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
+</script>
 </head>
 <body>
-<canvas id="stage"></canvas>
+<div id="loading">INITIALISING HOLOGRAM…</div>
 <div class="scan"></div>
-<div id="hint">Tap anywhere for options</div>
+<div id="label"></div>
 <div id="ui" class="hide"></div>
-<script>
-'use strict';
-// ------------------------------------------------------------------ Holo Zoo
-// Procedurally animated wireframe creatures, drawn as a hologram (additive glow on black).
-// Everything is generated in code: no video files, works offline, loops forever.
-const cv = document.getElementById('stage'), g = cv.getContext('2d');
-const glow = document.createElement('canvas'), gg = glow.getContext('2d');
-let W = 0, H = 0, DPR = 1;
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ------------------------------------------------------------------ creatures
+// file, animation name (regex), how it moves, size, colour. All models are CC0 (see credits at the bottom).
+const CREATURES = [
+  { name: 'Stag', sci: 'CERVIDAE · CERVUS ELAPHUS', file: 'Stag.glb', anim: /^Walk$/, move: 'walk', size: 1.81, hue: 0.52, R: 0.36, speed: 0.16 },
+  { name: 'Eagle', sci: 'ACCIPITRIDAE · AQUILA CHRYSAETOS', file: 'eagle.glb', anim: /fly/i, move: 'fly', size: 1.59, hue: 0.56, R: 0.36, speed: 0.3, height: 0.7 },
+  { name: 'Wolf', sci: 'CANIDAE · CANIS LUPUS', file: 'Wolf.glb', anim: /^Walk$/, move: 'walk', size: 1.59, hue: 0.58, R: 0.36, speed: 0.16 },
+  { name: 'Butterfly', sci: 'LEPIDOPTERA · MORPHO PHANTASMA', file: 'butterfly.glb', anim: /^Flying$/, move: 'flutter', size: 1.09, hue: 0.08, R: 0.36, speed: 0.3, height: 0.7 },
+  { name: 'Fox', sci: 'CANIDAE · VULPES VULPES', file: 'Fox.glb', anim: /^Walk$/, move: 'walk', size: 1.38, hue: 0.07, R: 0.36, speed: 0.15 },
+  { name: 'Horse', sci: 'EQUIDAE · EQUUS FERUS', file: 'Horse.glb', anim: /^Walk$/, move: 'walk', size: 1.96, hue: 0.5, R: 0.36, speed: 0.17 },
+  { name: 'Dragon', sci: 'DRACONIDAE · DRACO HOLOGRAPHICUS', file: 'dragon-2_79b.glb', pad: true, anim: /^Walk$/, move: 'walk', size: 1.89, hue: 0.33, R: 0.36, speed: 0.12 },
+  { name: 'Bat', sci: 'CHIROPTERA · DESMODUS ROTUNDUS', file: 'bat_v5.glb', yaw: Math.PI, glow: 0.45, anim: /fly/i, move: 'fly', size: 1.45, hue: 0.8, R: 0.36, speed: 0.35, height: 0.7 },
+  { name: 'Deer', sci: 'CERVIDAE · CAPREOLUS CAPREOLUS', file: 'Deer.glb', anim: /^Walk$/, move: 'walk', size: 1.52, hue: 0.12, R: 0.36, speed: 0.15 },
+  { name: 'Husky', sci: 'CANIDAE · CANIS FAMILIARIS', file: 'Husky.glb', anim: /^Walk$/, move: 'walk', size: 1.45, hue: 0.55, R: 0.36, speed: 0.15 },
+  { name: 'Alpaca', sci: 'CAMELIDAE · VICUGNA PACOS', file: 'Alpaca.glb', anim: /^Walk$/, move: 'walk', size: 1.67, hue: 0.9, R: 0.36, speed: 0.14 },
+];
+const CYCLE = 24;
+
+// ------------------------------------------------------------------ renderer / scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.05, 50);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.22, 0.12);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
 function resize() {
-  DPR = Math.min(2, window.devicePixelRatio || 1);
-  W = cv.width = Math.round(innerWidth * DPR); H = cv.height = Math.round(innerHeight * DPR);
-  glow.width = Math.max(1, W >> 2); glow.height = Math.max(1, H >> 2);
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  // keep the pad and creature filling the short side of the screen
+  camera.fov = camera.aspect >= 1 ? 30 : 30 / Math.min(1.6, camera.aspect * 1.1);
+  camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
 
-// ---------- settings
-const S = Object.assign({ flipV: false, mirror: false, auto: true, creature: 0, label: true },
-  JSON.parse(localStorage.getItem('holozoo') || '{}'));
-const save = () => localStorage.setItem('holozoo', JSON.stringify(S));
+const S = Object.assign({ flipV: false, mirror: false, auto: true, creature: 0, label: true }, JSON.parse(localStorage.getItem('holozoo3d') || '{}'));
+const save = () => localStorage.setItem('holozoo3d', JSON.stringify(S));
 
-// ---------- tiny 3D: x right, y up, z away from the viewer; camera pitched down a little
-const PITCH = 0.36, cp = Math.cos(PITCH), sp = Math.sin(PITCH);
-let SC = 1, CX = 0, CY = 0;
-const P = (x, y, z) => [CX + x * SC, CY - (y * cp + z * sp) * SC, z];            // screen x, y, depth
-const depthA = (z) => Math.max(0.28, Math.min(1, 0.68 - z * 0.0028));             // far = dimmer
-const V = { add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
-  mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k], len: (a) => Math.hypot(a[0], a[1], a[2]),
-  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
-  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] };
+// ------------------------------------------------------------------ hologram material
+// Phong (so skinning + normals work) with the output replaced by: fresnel rim glow + moving scan bands + flicker.
+const holoUniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(0x40e8ff) }, uFade: { value: 1 } };
+function holoMaterial(strength = 1) {
+  const m = new THREE.MeshPhongMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, holoUniforms, { uStrength: { value: strength } });
+    sh.vertexShader = 'varying float vHoloY;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vHoloY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = 'uniform float uTime; uniform vec3 uColor; uniform float uFade; uniform float uStrength; varying float vHoloY;\n' +
+      sh.fragmentShader.replace('#include <dithering_fragment>', `
+        vec3 nrm = normalize(vNormal); vec3 vdir = normalize(vViewPosition);
+        float rim = pow(1.0 - abs(dot(nrm, vdir)), 2.2);
+        float bands = 0.72 + 0.28 * sin(vHoloY * 180.0 - uTime * 5.0);
+        float sweep = smoothstep(0.0, 0.03, 0.03 - abs(fract(vHoloY * 0.6 - uTime * 0.25) - 0.5) + 0.0) * 1.6;
+        float flick = 0.93 + 0.07 * sin(uTime * 61.0) * sin(uTime * 7.3);
+        float a = (0.035 + 0.95 * rim) * bands * flick + sweep * 0.25;
+        gl_FragColor = vec4(uColor * a * uStrength * uFade, 1.0);
+        #include <dithering_fragment>`);
+  };
+  return m;
+}
+const wireMat = new THREE.MeshBasicMaterial({ wireframe: true, transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending, color: 0x40e8ff });
 
-// ---------- drawing helpers (all in world space)
-let HUE = 188;
-const col = (a, l = 62, h = HUE) => `hsla(${h},100%,${l}%,${a})`;
-function line3(a, b, w = 1.6, alpha = 1, h = HUE) {
-  const p = P(...a), q = P(...b);
-  g.strokeStyle = col(alpha * depthA((a[2] + b[2]) / 2), 64, h); g.lineWidth = w * DPR;
-  g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
-}
-function poly3(pts, w = 1.6, alpha = 1, close = false, h = HUE, fill = 0) {
-  if (pts.length < 2) return;
-  let z = 0; g.beginPath();
-  pts.forEach((pt, i) => { const p = P(...pt); z += pt[2]; i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); });
-  if (close) g.closePath();
-  const a = alpha * depthA(z / pts.length);
-  if (fill) { g.fillStyle = col(a * fill, 58, h); g.fill(); }
-  g.strokeStyle = col(a, 64, h); g.lineWidth = w * DPR; g.stroke();
-}
-function dot3(a, r = 2.2, alpha = 1, h = HUE) {
-  const p = P(...a); g.fillStyle = col(alpha * depthA(a[2]), 72, h);
-  g.beginPath(); g.arc(p[0], p[1], r * DPR, 0, 6.2832); g.fill();
-}
-// ellipse ring in a plane given centre, two axis vectors
-function ring3(c, u, v, n = 28, w = 1.4, alpha = 1, h = HUE, fill = 0) {
-  const pts = []; for (let i = 0; i <= n; i++) { const a = i / n * 6.2832; pts.push(V.add(c, V.add(V.mul(u, Math.cos(a)), V.mul(v, Math.sin(a))))); }
-  poly3(pts, w, alpha, true, h, fill);
-}
-// two-bone IK, knee bent away from the body and upward
-function knee(hip, foot, L, bendHint) {
-  const d = V.sub(foot, hip), dl = Math.min(V.len(d), 2 * L * 0.999);
-  const hgt = Math.sqrt(Math.max(0, L * L - (dl / 2) * (dl / 2)));
-  let side = V.norm(V.cross(d, [0, 1, 0])); let bend = V.norm(V.cross(side, d));
-  if (bend[1] < 0) bend = V.mul(bend, -1);
-  bend = V.norm(V.add(V.mul(bend, 0.8), V.mul(bendHint, 0.45)));
-  return V.add(V.add(hip, V.mul(V.norm(d), dl / 2)), V.mul(bend, hgt));
-}
+// ------------------------------------------------------------------ the hologram pad
+const pad = new THREE.Group(); scene.add(pad);
+const lineMat = (o) => new THREE.LineBasicMaterial({ color: 0x40e8ff, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false });
+function circle(r, o, n = 128) { const p = []; for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2; p.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r)); } return new THREE.Line(new THREE.BufferGeometry().setFromPoints(p), lineMat(o)); }
+[0.3, 0.55, 0.8].forEach((r) => pad.add(circle(r, 0.18)));
+const rim = circle(1.0, 0.65); pad.add(rim);
+const ticks = new THREE.Group(); pad.add(ticks);
+for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2, r1 = 1.03, r2 = i % 4 ? 1.07 : 1.12;
+  ticks.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(Math.cos(a) * r1, 0, Math.sin(a) * r1), new THREE.Vector3(Math.cos(a) * r2, 0, Math.sin(a) * r2)]), lineMat(0.5))); }
+const sweepRing = circle(1, 0.3); pad.add(sweepRing);
+// glowing disc + light column
+const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0a4a58, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }));
+pad.add(disc);
+const beamMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uColor: holoUniforms.uColor, uTime: holoUniforms.uTime },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: 'uniform vec3 uColor; uniform float uTime; varying vec2 vUv; void main(){ float a = pow(1.0 - vUv.y, 3.0) * 0.045 * (0.8 + 0.2*sin(vUv.x*60.0 + uTime*2.0)); gl_FragColor = vec4(uColor * a, 1.0); }' });
+pad.add(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 1.6, 64, 1, true).translate(0, 0.8, 0), beamMat));
+// rising sparkles
+const NP = 260, pp = new Float32Array(NP * 3), pseed = new Float32Array(NP);
+for (let i = 0; i < NP; i++) { const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * 1.0; pp[i * 3] = Math.cos(a) * r; pp[i * 3 + 2] = Math.sin(a) * r; pseed[i] = Math.random(); }
+const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+const pts = new THREE.Points(pgeo, new THREE.PointsMaterial({ color: 0x9ff6ff, size: 0.01, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+scene.add(pts);
 
-// ---------- the hologram pad all ground creatures stand on
-function pad(t, r = 105) {
-  for (let k = 0; k < 4; k++) {
-    const rr = r * (0.35 + k * 0.22);
-    ring3([0, 0, 0], [rr, 0, 0], [0, 0, rr], 64, k === 3 ? 1.6 : 1, k === 3 ? 0.55 : 0.22);
-  }
-  for (let i = 0; i < 24; i++) {                       // rotating tick marks
-    const a = i / 24 * 6.2832 + t * 0.15, c = Math.cos(a), s = Math.sin(a);
-    line3([c * r * 1.01, 0, s * r * 1.01], [c * r * 1.08, 0, s * r * 1.08], 1.2, 0.45);
-  }
-  const sweep = t * 0.9;                                // scanning ring
-  const rr = r * ((sweep % 1)); ring3([0, 0, 0], [rr, 0, 0], [0, 0, rr], 48, 1, 0.25 * (1 - (sweep % 1)));
-}
-
-// ------------------------------------------------------------------ creatures
-// SPIDER: walks in a circle on the pad, 8 legs with a planted-foot gait and 2-bone IK
-function spider(t) {
-  HUE = 188; pad(t);
-  const R = 34, w = 0.5, th = t * w, f = 1.6;                 // path radius, turn rate, step frequency
-  const c = [Math.cos(th) * R, 0, Math.sin(th) * R];
-  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd));
-  const speed = R * w, stride = speed / f / 0.62;               // stance lasts 62 % of a cycle
-  const bob = Math.sin(t * f * 6.2832 * 2) * 1.2;
-  const body = V.add(c, [0, 22 + bob, 0]);
-  const B = (a, b, y = 0) => V.add(V.add(body, V.mul(fwd, a)), V.add(V.mul(side, b), [0, y, 0]));
-  const legs = [];
-  const hipA = [10, 4, -2, -8], spread = [44, 50, 48, 42], reach = [30, 12, -10, -30];
-  const phaseOff = [0, 0.5, 0.25, 0.75];
-  for (const sd of [1, -1]) for (let i = 0; i < 4; i++) {
-    const hip = B(hipA[i], sd * 6, 1);
-    let ph = (t * f + phaseOff[i] + (sd > 0 ? 0 : 0.5)) % 1;
-    let rel, lift = 0;
-    if (ph < 0.62) rel = stride * (0.5 - ph / 0.62);
-    else { const q = (ph - 0.62) / 0.38; rel = stride * (-0.5 + q); lift = Math.sin(q * Math.PI) * 9; }
-    const foot = V.add(V.add(V.add(c, V.mul(fwd, reach[i] + rel)), V.mul(side, sd * spread[i])), [0, lift, 0]);
-    const k = knee(hip, foot, 32, V.mul(side, sd));
-    legs.push([hip, k, foot, sd]);
-  }
-  // far legs first, then body, then near legs
-  const near = (L) => V.sub(L[1], [0, 0, 0])[2];
-  legs.sort((a, b) => near(b) - near(a));
-  const drawLeg = (L) => { poly3([L[0], L[1], L[2]], 1.7, 0.95); dot3(L[1], 1.6, 0.8); line3(L[2], V.add(L[2], [0, 0, 0]), 1, 1); };
-  legs.filter((L) => L[1][2] > body[2]).forEach(drawLeg);
-  // abdomen + cephalothorax as stacked rings
-  const ab = B(-20, 0, 4), ce = B(8, 0, 1);
-  for (let k = -3; k <= 3; k++) {
-    const y = k * 3.2, r = Math.sqrt(1 - (k / 4) ** 2);
-    ring3(V.add(ab, [0, y, 0]), V.mul(fwd, 19 * r), V.mul(side, 14 * r), 26, 1.2, 0.85, HUE, 0.05);
-  }
-  ring3(ab, V.mul(fwd, 19), [0, 12, 0], 26, 1.4, 0.9);
-  for (let k = -2; k <= 2; k++) { const r = Math.sqrt(1 - (k / 3) ** 2); ring3(V.add(ce, [0, k * 2.6, 0]), V.mul(fwd, 11 * r), V.mul(side, 9 * r), 22, 1.2, 0.9, HUE, 0.06); }
-  // abdomen markings
-  poly3([B(-10, 0, 13), B(-20, 4, 14), B(-30, 0, 12), B(-20, -4, 14)], 1.2, 0.9, true, 320);
-  for (const e of [-1, 1]) { dot3(B(17, e * 3, 5), 2.2, 1, 330); dot3(B(15, e * 6, 4), 1.5, 1, 330); }
-  for (const e of [-1, 1]) poly3([B(16, e * 3, 0), B(23, e * 4, -3), B(24, e * 2, -6)], 1.4, 0.9);   // fangs
-  legs.filter((L) => L[1][2] <= body[2]).forEach(drawLeg);
-  return 'ARACHNIDA · Lycosa holographica';
-}
-
-// CENTIPEDE: head wanders around the pad, body segments follow its trail, legs ripple in waves
-const centi = { trail: [], last: -1 };
-function centipede(t) {
-  HUE = 160; pad(t);
-  const headAt = (u) => [Math.cos(u * 0.55) * 50 + Math.sin(u * 1.1) * 12, 0, Math.sin(u * 0.55) * 42 + Math.cos(u * 1.5) * 9];
-  const head = headAt(t);
-  const tr = centi.trail;
-  if (!tr.length || t < centi.last || t - centi.last > 1) { tr.length = 0; for (let i = 0; i < 600; i++) tr.push(headAt(t - i * 0.02)); }
-  centi.last = t;
-  if (V.len(V.sub(head, tr[0])) > 0.6) { tr.unshift(head); if (tr.length > 600) tr.pop(); }
-  // resample along the trail every 9 units
-  const segs = []; let acc = 0; segs.push(tr[0]);
-  for (let i = 1; i < tr.length && segs.length < 22; i++) { acc += V.len(V.sub(tr[i], tr[i - 1])); if (acc >= 9) { segs.push(tr[i]); acc = 0; } }
-  const body = segs.map((p, i) => V.add(p, [0, 7 + Math.sin(t * 6 - i * 0.5) * 0.6, 0]));
-  const legsOut = [];
-  for (let i = 0; i < body.length - 1; i++) {
-    const a = body[i], b = body[i + 1];
-    const fwd = V.norm(V.sub(a, b)), side = V.norm(V.cross([0, 1, 0], fwd));
-    const w = i === 0 ? 7 : 8 - i * 0.18;
-    ring3(a, V.mul(side, w), [0, 4.2, 0], 18, 1.2, 0.85, HUE, 0.06);
-    line3(V.add(a, V.mul(side, w)), V.add(b, V.mul(side, w - 0.2)), 1, 0.6);
-    line3(V.add(a, V.mul(side, -w)), V.add(b, V.mul(side, -w + 0.2)), 1, 0.6);
-    line3(V.add(a, [0, 4.2, 0]), V.add(b, [0, 4.2, 0]), 1, 0.5);
-    if (i > 0) for (const sd of [1, -1]) {
-      const ph = t * 5 - i * 0.55 + (sd > 0 ? 0 : Math.PI);
-      const swing = Math.sin(ph) * 6, lift = Math.max(0, Math.cos(ph)) * 4;
-      const hip = V.add(a, V.mul(side, sd * w));
-      const foot = V.add(V.add(a, V.mul(side, sd * (w + 13))), V.add(V.mul(fwd, swing), [0, -7 + lift, 0]));
-      const kn = V.add(V.add(hip, V.mul(side, sd * 8)), [0, 4, 0]);
-      legsOut.push([hip, kn, foot]);
+// ------------------------------------------------------------------ load creatures
+const loader = new GLTFLoader();
+const holder = new THREE.Group(); scene.add(holder);
+async function load(c) {
+  const g = await loader.loadAsync('models/' + c.file);
+  const root = g.scene;
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.material = holoMaterial(c.glow || 1); o.frustumCulled = false;
+      const w = o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, wireMat) : new THREE.Mesh(o.geometry, wireMat);
+      if (o.isSkinnedMesh) w.bind(o.skeleton, o.bindMatrix);
+      w.frustumCulled = false; o.parent.add(w); w.position.copy(o.position); w.quaternion.copy(o.quaternion); w.scale.copy(o.scale);
     }
-  }
-  legsOut.forEach((L) => poly3(L, 1.2, 0.8));
-  const h0 = body[0], hf = V.norm(V.sub(body[0], body[1])), hs = V.norm(V.cross([0, 1, 0], hf));
-  for (const sd of [1, -1]) {   // antennae
-    const a1 = V.add(V.add(h0, V.mul(hf, 6)), V.mul(hs, sd * 3));
-    const a2 = V.add(V.add(a1, V.mul(hf, 14)), V.add(V.mul(hs, sd * (8 + Math.sin(t * 3 + sd) * 3)), [0, 6, 0]));
-    const a3 = V.add(V.add(a2, V.mul(hf, 10)), V.add(V.mul(hs, sd * 6), [0, Math.sin(t * 4 + sd) * 3, 0]));
-    poly3([a1, a2, a3], 1.2, 0.9, false, 50);
-    dot3(V.add(V.add(h0, V.mul(hf, 5)), V.add(V.mul(hs, sd * 4), [0, 3, 0])), 1.8, 1, 50);
-  }
-  return 'CHILOPODA · Scolopendra luminis';
-}
-
-// JELLYFISH: pulsing bell above the pad, trailing tentacles that lag behind the pulse
-function jellyfish(t) {
-  HUE = 285; pad(t, 90);
-  const pulse = Math.pow(Math.max(0, Math.sin(t * 2.2)), 2);
-  const y0 = 96 + Math.sin(t * 0.5) * 8 + pulse * 5, x0 = Math.sin(t * 0.31) * 10;
-  const R = 46 * (1 - 0.16 * pulse), Hh = 40 * (1 + 0.12 * pulse), rot = t * 0.25;
-  const C = [x0, y0, 0];
-  const meridians = 14, rim = [];
-  for (let m = 0; m < meridians; m++) {
-    const a = m / meridians * 6.2832 + rot, pts = [];
-    for (let k = 0; k <= 10; k++) {
-      const u = k / 10, r = R * Math.sin(u * Math.PI / 2) * (1 + 0.08 * Math.sin(u * 6 + t)), y = Hh * Math.cos(u * Math.PI / 2);
-      pts.push([x0 + Math.cos(a) * r, y0 + y, Math.sin(a) * r]);
-    }
-    poly3(pts, 1.2, 0.75); rim.push(pts[pts.length - 1]);
-  }
-  for (const u of [0.35, 0.65, 0.92]) { const r = R * Math.sin(u * Math.PI / 2), y = Hh * Math.cos(u * Math.PI / 2); ring3([x0, y0 + y, 0], [r, 0, 0], [0, 0, r], 30, 1.1, 0.6, HUE, u > 0.9 ? 0.08 : 0); }
-  ring3([x0, y0 - 2, 0], [R * 1.02, 0, 0], [0, 0, R * 1.02], 40, 1.8, 0.9, 320);
-  ring3([x0, y0 + Hh * 0.45, 0], [R * 0.35, 0, 0], [0, 0, R * 0.35], 20, 1.2, 0.8, 330, 0.12);   // gonads glow
-  // frilly oral arms
-  for (let k = 0; k < 4; k++) {
-    const a = k / 4 * 6.2832 + rot * 0.5, pts = [];
-    for (let i = 0; i <= 16; i++) { const d = i * 4.5; pts.push([x0 + Math.cos(a) * 8 + Math.sin(t * 1.6 - i * 0.4 + k) * (2 + i * 0.5), y0 - d, Math.sin(a) * 8 + Math.cos(t * 1.3 - i * 0.35 + k) * (2 + i * 0.4)]); }
-    poly3(pts, 1.6, 0.9, false, 320);
-  }
-  // long fine tentacles from the rim
-  rim.forEach((p, k) => {
-    const pts = [];
-    for (let i = 0; i <= 22; i++) {
-      const lag = t * 2.2 - i * 0.22;
-      const sway = Math.sin(lag + k) * (1 + i * 0.55), drag = Math.max(0, Math.sin(lag)) * i * 0.5;
-      pts.push([p[0] * (1 + i * 0.006) + sway, p[1] - i * 5.2 + drag, p[2] * (1 + i * 0.006) + Math.cos(lag * 0.8 + k) * i * 0.4]);
-    }
-    poly3(pts, 0.9, 0.55);
   });
-  // floating plankton
-  for (let i = 0; i < 26; i++) { const s = i * 97.13, y = ((s * 7 + t * 9) % 220) - 10; dot3([Math.sin(s) * 95, y, Math.cos(s * 1.7) * 55], 1.1, 0.5 * Math.sin((y + 10) / 220 * Math.PI)); }
-  return 'SCYPHOZOA · Aurelia spectra';
+  // normalise: biggest dimension = size, centred, feet on the pad
+  const mixer = new THREE.AnimationMixer(root);
+  const clip = g.animations.find((a) => c.anim.test(a.name)) || g.animations[0];
+  if (clip) mixer.clipAction(clip).play();
+  mixer.update(0.01);
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root, true), sz = box.getSize(new THREE.Vector3());
+  const k = c.size / Math.max(sz.x, sz.y, sz.z);
+  const wrap = new THREE.Group(), inner = new THREE.Group();
+  inner.add(root); root.scale.multiplyScalar(k);
+  const ctr = box.getCenter(new THREE.Vector3()).multiplyScalar(k);
+  root.position.set(-ctr.x, -box.min.y * k, -ctr.z);
+  // models face different ways: make them all face +Z, then the path code turns them
+  wrap.add(inner);
+  return { c, wrap, inner, mixer, clip, anims: g.animations.map((a) => a.name), len: Math.max(sz.x, sz.z) * k, h: sz.y * k };
+}
+const loaded = [];
+let ready = false;
+(async () => {
+  for (const c of CREATURES) { try { loaded.push(await load(c)); } catch (e) { console.error(c.file, e); } }
+  document.getElementById('loading').remove(); ready = true; buildUI();
+})();
+
+// ------------------------------------------------------------------ motion
+const up = new THREE.Vector3(0, 1, 0);
+function place(L, t) {
+  const c = L.c, th = t * c.speed / c.R * 0.5;
+  let x = Math.cos(th) * c.R, z = Math.sin(th) * c.R, y = 0, bank = 0, pitch = 0;
+  if (c.move === 'fly') { y = c.height + Math.sin(t * 0.7) * 0.06; bank = -0.3; pitch = 0.12; }
+  if (c.move === 'flutter') { y = c.height + Math.sin(t * 1.3) * 0.1 + Math.sin(t * 3.7) * 0.03; x += Math.sin(t * 0.9) * 0.1; pitch = 0.25; }
+  if (c.move === 'swim') { y = c.height + Math.sin(t * 0.5) * 0.06; pitch = Math.sin(t * 0.5 + 1) * 0.08; }
+  if (c.move === 'walk') {          // walkers: walk in place on a slow turntable, so every side gets shown
+    L.wrap.position.set(0, 0, 0);
+    L.wrap.rotation.set(0, -t * 0.28 + (c.yaw || 0) + 1.2, 0);
+  } else {
+    L.wrap.position.set(x, y, z);
+    // heading: tangent to the circle (counter-clockwise from above)
+    L.wrap.rotation.set(0, -th + (c.yaw || 0), 0);
+  }
+  L.inner.rotation.set(pitch, 0, bank);
 }
 
-// BUTTERFLY: flies a slow figure-eight above the pad, 4 wings hinged on the body axis
-function butterfly(t) {
-  HUE = 35; pad(t, 90);
-  const path = (u) => [Math.sin(u) * 62, 78 + Math.sin(u * 2) * 16 + Math.sin(u * 3.1) * 5, Math.sin(u * 2) * 36];
-  const u = t * 0.42, c = path(u), ahead = path(u + 0.05);
-  const fwd = V.norm(V.sub(ahead, c)), side = V.norm(V.cross([0, 1, 0], fwd)), up = V.norm(V.cross(fwd, side));
-  const flap = Math.sin(t * 9.5), open = 0.15 + 0.75 * (0.5 + 0.5 * flap);   // wing angle from horizontal
-  const c2 = V.add(c, [0, -flap * 3, 0]);
-  const B = (a, s, y) => V.add(c2, V.add(V.mul(fwd, a * 1.4), V.add(V.mul(side, s * 1.4), V.mul(up, y * 1.4))));
-  // wing outline in its own 2D frame (along body a, out from body r)
-  const fore = [[2, 0], [6, 10], [14, 26], [12, 40], [4, 48], [-6, 44], [-10, 30], [-6, 12], [-2, 0]];
-  const hind = [[-2, 0], [-4, 10], [-8, 24], [-18, 34], [-28, 32], [-30, 20], [-22, 8], [-12, 2]];
-  const wingPts = (shape, sd) => shape.map(([a, r]) => B(a, sd * r * Math.cos(open), r * Math.sin(open) * 1.0));
-  for (const sd of [1, -1]) {
-    const fw = wingPts(fore, sd), hw = wingPts(hind, sd);
-    poly3(fw, 1.6, 1, true, 35, 0.14); poly3(hw, 1.6, 1, true, 20, 0.12);
-    // veins and eye spots
-    for (const i of [2, 3, 4, 5, 6]) line3(B(0, 0, 0), fw[i], 0.9, 0.55, 45);
-    for (const i of [2, 3, 4, 5]) line3(B(-3, 0, 0), hw[i], 0.9, 0.5, 30);
-    const spot = (a, r, rad, h) => { const p = B(a, sd * r * Math.cos(open), r * Math.sin(open)); ring3(p, V.mul(fwd, rad), V.add(V.mul(side, sd * rad * Math.cos(open)), V.mul(up, rad * Math.sin(open))), 16, 1.3, 1, h, 0.25); };
-    spot(4, 34, 4, 190); spot(-20, 24, 3.4, 300); spot(8, 18, 2, 60);
-  }
-  poly3([B(10, 0, 0), B(4, 0, 1), B(-16, 0, 0.5), B(-20, 0, 0)], 3, 1, false, 40);            // body
-  for (const sd of [1, -1]) poly3([B(10, sd, 1), B(20, sd * 4, 6), B(24, sd * 7, 9)], 1, 0.9, false, 45);  // antennae
-  for (const sd of [1, -1]) dot3(B(24, sd * 7, 9), 1.6, 1, 50);
-  // a faint motion trail
-  for (let i = 1; i < 18; i++) { const p = path(u - i * 0.035); dot3(p, 1.3, 0.35 * (1 - i / 18), 40); }
-  return 'LEPIDOPTERA · Morpho phantasma';
-}
-
-
-// ---------- shared: legged walker on a circular path, with planted-foot gait + 2-bone IK
-// cfg: R (path radius), turn (rad/s), freq, legs: [{hip:[a,s,y], reach, spread, L, off}], height, sideways
-function walker(t, cfg) {
-  const th = t * cfg.turn, c = [Math.cos(th) * cfg.R, 0, Math.sin(th) * cfg.R];
-  const mv = V.norm([-Math.sin(th), 0, Math.cos(th)]);                   // direction of travel
-  const radial = V.norm([Math.cos(th), 0, Math.sin(th)]);
-  const bf = cfg.sideways ? V.mul(radial, -1) : mv;                      // body forward
-  const bs = V.norm(V.cross([0, 1, 0], bf));                              // body side
-  const speed = cfg.R * cfg.turn, duty = cfg.duty || 0.62, stride = speed / cfg.freq / duty;
-  const bob = Math.sin(t * cfg.freq * 6.2832 * 2) * (cfg.bob ?? 1);
-  const body = V.add(c, [0, cfg.height + bob, 0]);
-  const B = (a, s, y = 0) => V.add(V.add(body, V.mul(bf, a)), V.add(V.mul(bs, s), [0, y, 0]));
-  const legs = cfg.legs.map((lg) => {
-    const out = [];
-    for (const sd of [1, -1]) {
-      const hip = B(lg.hip[0], sd * lg.hip[1], lg.hip[2] || 0);
-      const ph = ((t * cfg.freq + lg.off + (sd > 0 ? 0 : (cfg.sideShift ?? 0.5))) % 1 + 1) % 1;
-      let rel, lift = 0;
-      if (ph < duty) rel = stride * (0.5 - ph / duty);
-      else { const q = (ph - duty) / (1 - duty); rel = stride * (-0.5 + q); lift = Math.sin(q * Math.PI) * (cfg.lift ?? 7); }
-      const foot = V.add(V.add(V.add(c, V.mul(bf, lg.reach)), V.mul(bs, sd * lg.spread)), V.add(V.mul(mv, rel), [0, lift, 0]));
-      out.push([hip, knee(hip, foot, lg.L, V.mul(bs, sd)), foot]);
-    }
-    return out;
-  }).flat();
-  return { body, B, bf, bs, mv, legs };
-}
-function drawLegs(legs, pred, w = 1.6, a = 0.95, h = HUE) { legs.filter(pred).forEach((L) => { poly3(L, w, a, false, h); dot3(L[1], 1.3, 0.7, h); }); }
-// ellipsoid body part from stacked rings
-function blob(c, f, s, rf, rs, ry, n = 3, h = HUE, fill = 0.05) {
-  for (let k = -n; k <= n; k++) { const r = Math.sqrt(Math.max(0, 1 - (k / (n + 1)) ** 2)); ring3(V.add(c, [0, k * ry / (n + 1), 0]), V.mul(f, rf * r), V.mul(s, rs * r), 22, 1.1, 0.85, h, fill); }
-  ring3(c, V.mul(f, rf), [0, ry, 0], 22, 1.2, 0.8, h);
-}
-// tube through points with per-point radius (rings + 4 longitudinal lines)
-function tube(pts, rad, h = HUE, every = 1, alpha = 0.85, fill = 0.05) {
-  const lines = [[], [], [], []];
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-    const f = V.norm(V.sub(b, a)); let s = V.norm(V.cross([0, 1, 0], f)); if (!isFinite(s[0])) s = [1, 0, 0];
-    const u = V.norm(V.cross(f, s)), r = rad[i];
-    if (i % every === 0) ring3(pts[i], V.mul(s, r), V.mul(u, r), 16, 1.1, alpha, h, fill);
-    lines[0].push(V.add(pts[i], V.mul(s, r))); lines[1].push(V.add(pts[i], V.mul(s, -r)));
-    lines[2].push(V.add(pts[i], V.mul(u, r))); lines[3].push(V.add(pts[i], V.mul(u, -r * 0.6)));
-  }
-  lines.forEach((L, k) => poly3(L, 1.1, alpha * (k === 2 ? 0.9 : 0.6), false, h));
-}
-
-// SCORPION: 8 low legs, claws held forward, segmented tail arched over its back
-function scorpion(t) {
-  HUE = 28; SC *= 1.7; pad(t, 105 / 1.7);
-  const legs = [[6, 3], [1, 0], [-4, 0.5], [-9, 0.25]].map(([a, off], i) => ({ hip: [a, 6, 0], reach: [16, 4, -8, -20][i], spread: [30, 34, 33, 30][i], L: 20, off }));
-  const w = walker(t, { R: 32, turn: 0.42, freq: 1.5, legs, height: 9, lift: 5, bob: 0.6 });
-  const { B, bf, bs, body } = w;
-  const far = (L) => L[1][2] > body[2];
-  drawLegs(w.legs, far);
-  blob(B(0, 0, 0), bf, bs, 15, 8, 5, 2);
-  for (let i = 0; i < 4; i++) ring3(B(-4 - i * 4, 0, 0.5), V.mul(bs, 8.5 - i * 0.3), [0, 5.2, 0], 18, 1, 0.6);   // plates
-  // claws: arm + pincer, opening and closing
-  for (const sd of [1, -1]) {
-    const snap = 0.35 + 0.3 * Math.max(0, Math.sin(t * 2.3 + sd));
-    const s0 = B(12, sd * 5, 1), s1 = B(22, sd * 15, 4), s2 = B(32, sd * 12, 5);
-    poly3([s0, s1, s2], 2, 1);
-    blob(s2, bf, bs, 6, 4, 3, 1, HUE, 0.08);
-    poly3([V.add(s2, V.mul(bf, 4)), B(44, sd * (12 + 4 * snap), 6), B(48, sd * (10 + 2 * snap), 6)], 1.8, 1);
-    poly3([V.add(s2, V.mul(bf, 4)), B(44, sd * (12 - 4 * snap), 4), B(48, sd * (10 - 2 * snap), 5)], 1.8, 1);
-  }
-  // tail: 6 segments curling up and over, swaying
-  const tail = []; let ang = 0.2, p = B(-14, 0, 2);
-  const sway = Math.sin(t * 1.4) * 0.15;
-  for (let i = 0; i <= 6; i++) {
-    tail.push(p);
-    ang += 0.5 + Math.sin(t * 1.1) * 0.04;
-    const dir = V.norm(V.add(V.add(V.mul(bf, -Math.cos(ang)), [0, Math.sin(ang), 0]), V.mul(bs, sway * i * 0.3)));
-    p = V.add(p, V.mul(dir, 8.5 - i * 0.4));
-  }
-  tube(tail, tail.map((_, i) => 4 - i * 0.35), HUE, 1, 0.9, 0.06);
-  const tip = tail[tail.length - 1], prev = tail[tail.length - 2];
-  const sting = V.add(tip, V.mul(V.norm(V.sub(tip, prev)), 7));
-  blob(tip, V.norm(V.sub(tip, prev)), bs, 4, 3, 3, 1, 350, 0.15);
-  line3(tip, V.add(sting, [0, -4, 0]), 1.8, 1, 350); dot3(V.add(sting, [0, -4, 0]), 2, 1, 350);
-  for (const sd of [1, -1]) dot3(B(11, sd * 2, 4), 1.6, 1, 60);
-  drawLegs(w.legs, (L) => !far(L));
-  return 'SCORPIONES · Androctonus aurora';
-}
-
-// ANT: 6 legs in a tripod gait, three body parts, elbowed antennae
-function ant(t) {
-  HUE = 200; SC *= 2; pad(t, 105 / 2);
-  const legs = [{ hip: [4, 3, 0], reach: 16, spread: 22, L: 16, off: 0 }, { hip: [0, 3, 0], reach: 0, spread: 25, L: 17, off: 0.5 }, { hip: [-4, 3, 0], reach: -16, spread: 23, L: 17, off: 0 }];
-  const w = walker(t, { R: 36, turn: 0.7, freq: 2.6, legs, height: 10, lift: 5, duty: 0.55, bob: 0.5 });
-  const { B, bf, bs, body } = w;
-  const far = (L) => L[1][2] > body[2];
-  drawLegs(w.legs, far, 1.4);
-  blob(B(-16, 0, 2), bf, bs, 11, 8, 7, 2, 205, 0.07);      // gaster
-  line3(B(-6, 0, 0), B(-8, 0, 1), 2.5, 1);                 // petiole
-  blob(B(0, 0, 0), bf, bs, 6, 3.5, 3.5, 1);                // thorax
-  blob(B(10, 0, 2), bf, bs, 5, 5, 4, 1, 195, 0.08);        // head
-  for (const sd of [1, -1]) {
-    const tw = Math.sin(t * 5 + sd * 2);
-    const a0 = B(13, sd * 2, 5), a1 = B(15, sd * 6, 14), a2 = B(24 + tw * 2, sd * (10 + tw), 12 + tw);
-    poly3([a0, a1, a2], 1.2, 1); dot3(B(13, sd * 4, 4), 1.4, 1, 50);
-    poly3([B(15, sd * 2, 1), B(18, sd * 1, -1)], 1.4, 1);  // mandibles
-  }
-  drawLegs(w.legs, (L) => !far(L), 1.4);
-  return 'FORMICIDAE · Camponotus photonis';
-}
-
-// CRAB: scuttles sideways round the pad, claws up, eye stalks swivelling
-function crab(t) {
-  HUE = 8; SC *= 1.5; pad(t, 105 / 1.5);
-  const legs = [8, 3, -2, -7].map((a, i) => ({ hip: [a * 0.4, 11, 0], reach: [9, 3, -3, -10][i], spread: 34, L: 21, off: [0, 0.5, 0.25, 0.75][i] }));
-  const w = walker(t, { R: 30, turn: 0.55, freq: 2.2, legs, height: 13, lift: 6, sideways: true, sideShift: 0.5, bob: 0.8 });
-  const { B, bf, bs, body } = w;
-  const far = (L) => L[1][2] > body[2];
-  drawLegs(w.legs, far, 1.8);
-  // carapace: wide flattened shell
-  for (let k = -2; k <= 3; k++) { const r = Math.sqrt(1 - (k / 4) ** 2); ring3(B(0, 0, k * 2.2), V.mul(bf, 13 * r), V.mul(bs, 19 * r), 28, 1.2, 0.9, HUE, 0.05); }
-  poly3([B(13, -12, 1), B(16, -6, 2), B(17, 0, 2), B(16, 6, 2), B(13, 12, 1)], 1.4, 1, false, 20);
-  for (const sd of [1, -1]) {
-    const lift = Math.sin(t * 2 + sd) * 3, snap = 0.5 + 0.5 * Math.sin(t * 3.1 + sd * 1.3);
-    const s0 = B(8, sd * 14, 2), s1 = B(18, sd * 22, 9 + lift), s2 = B(24, sd * 14, 15 + lift);
-    poly3([s0, s1, s2], 2.2, 1);
-    blob(s2, bf, bs, 7, 4, 5, 1, HUE, 0.1);
-    poly3([B(28, sd * 14, 16 + lift), B(35, sd * 12, 19 + lift + snap * 3)], 2, 1);
-    poly3([B(28, sd * 14, 14 + lift), B(35, sd * 12, 13 + lift - snap * 2)], 2, 1);
-    const sw = Math.sin(t * 1.7 + sd) * 2;
-    const e0 = B(13, sd * 4, 4), e1 = B(15 + sw, sd * 6, 11);
-    line3(e0, e1, 1.4, 1); dot3(e1, 2.4, 1, 50);
-  }
-  drawLegs(w.legs, (L) => !far(L), 1.8);
-  for (let i = 0; i < 5; i++) { const q = (t * 0.7 + i * 0.2) % 1; dot3(V.add(B(16, (i - 2) * 2, 4), [0, q * 30, 0]), 1.6 * (1 - q), 0.6 * (1 - q), 190); }   // bubbles
-  return 'BRACHYURA · Carcinus neonicus';
-}
-
-// SNAKE: slithers round the pad in a travelling S-wave, tongue flicking
-function snake(t) {
-  HUE = 110; pad(t);
-  const N = 46, seg = 3.4, pts = [], rad = [];
-  for (let i = 0; i < N; i++) {
-    const s = t * 0.42 - i * seg / 44;                         // arc position along the circle
-    const lat = Math.sin(t * 3 - i * 0.28) * (3 + i * 0.12);   // sideways undulation grows along the body
-    const r = 44 + lat;
-    pts.push([Math.cos(s) * r, 3.2 + Math.max(0, 6 - i) * 0.9, Math.sin(s) * r]);
-    rad.push(i < 3 ? 3.2 + i * 0.4 : Math.max(0.6, 4.2 * (1 - i / N) + 0.6));
-  }
-  tube(pts, rad, HUE, 2, 0.85, 0.04);
-  for (let i = 4; i < N - 2; i += 3) dot3(V.add(pts[i], [0, rad[i] * 0.9, 0]), 1.2, 0.7, 70);   // back pattern
-  const f = V.norm(V.sub(pts[0], pts[1])), side = V.norm(V.cross([0, 1, 0], f));
-  const head = V.add(pts[0], V.mul(f, 3));
-  blob(V.add(head, [0, 1, 0]), f, side, 6, 4, 3, 1, 100, 0.08);
-  for (const sd of [1, -1]) dot3(V.add(V.add(head, V.mul(side, sd * 3)), [0, 3, 0]), 1.6, 1, 50);
-  const flick = Math.max(0, Math.sin(t * 6)) * (Math.sin(t * 0.9) > 0 ? 1 : 0);
-  if (flick > 0.1) {
-    const t0 = V.add(head, V.mul(f, 6)), t1 = V.add(t0, V.mul(f, 7 * flick));
-    line3(t0, t1, 1.2, 1, 350);
-    for (const sd of [1, -1]) line3(t1, V.add(V.add(t1, V.mul(f, 3)), V.mul(side, sd * 2)), 1.1, 1, 350);
-  }
-  return 'SERPENTES · Lampropeltis lucida';
-}
-
-// KOI: swims in a slow circle above the pad, body wave, flowing fins
-function koi(t) {
-  HUE = 22; SC *= 1.35; pad(t, 95 / 1.35);
-  const N = 22, len = 64, pts = [], w = [];
-  for (let i = 0; i < N; i++) {
-    const u = i / (N - 1), s = t * 0.5 - u * len / 52;
-    const wave = Math.sin(t * 4 - u * 5) * u * u * 9;
-    const r = 52 + wave;
-    pts.push([Math.cos(s) * r, 44 + Math.sin(t * 0.8) * 5 + Math.sin(u * 3 + t) * 1.5, Math.sin(s) * r]);
-    w.push(u < 0.25 ? 6 + u * 24 : 12 * (1 - (u - 0.25) / 0.75) + 1.2);
-  }
-  // body: rings + side outlines, slightly flattened
-  for (let i = 0; i < N; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N - 1, i + 1)];
-    const f = V.norm(V.sub(a, b)), s = V.norm(V.cross([0, 1, 0], f));
-    if (i % 2 === 0) ring3(pts[i], V.mul(s, w[i] * 0.7), [0, w[i], 0], 18, 1.1, 0.85, HUE, 0.05);
-  }
-  const side = (k) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N - 1, i + 1)]; const s = V.norm(V.cross([0, 1, 0], V.sub(a, b))); return V.add(p, V.mul(s, k * w[i] * 0.7)); });
-  poly3(side(1), 1.3, 0.9); poly3(side(-1), 1.3, 0.9);
-  poly3(pts.map((p, i) => V.add(p, [0, w[i], 0])), 1.2, 0.8); poly3(pts.map((p, i) => V.add(p, [0, -w[i], 0])), 1.2, 0.6);
-  // koi patches (white / orange spots on the back)
-  [3, 7, 11, 14].forEach((i, k) => ring3(V.add(pts[i], [0, w[i] * 0.85, 0]), [3.5, 0, 0], [0, 0, 3.5], 12, 1.2, 1, k % 2 ? 0 : 30, 0.25));
-  // tail fin
-  const tl = pts[N - 1], tp = pts[N - 3], tf = V.norm(V.sub(tl, tp)), flap = Math.sin(t * 4 - 5) * 0.5;
-  const ts = V.norm(V.cross([0, 1, 0], tf));
-  const fin = (k) => V.add(V.add(tl, V.mul(tf, 14)), V.add(V.mul(ts, flap * 8), [0, k * 12, 0]));
-  poly3([tl, fin(1), V.add(tl, V.add(V.mul(tf, 9), V.mul(ts, flap * 5))), fin(-1), tl], 1.4, 1, true, 30, 0.12);
-  for (let k = -3; k <= 3; k++) line3(tl, fin(k / 3), 0.8, 0.5, 30);
-  // pectoral fins + dorsal fin
-  const pf = pts[5], pb = pts[4], pfw = V.norm(V.sub(pb, pf)), ps = V.norm(V.cross([0, 1, 0], pfw)), beat = Math.sin(t * 3) * 3;
-  for (const sd of [1, -1]) poly3([pf, V.add(V.add(pf, V.mul(ps, sd * 13)), [0, -5 + beat, 0]), V.add(V.add(pf, V.mul(pfw, -10)), V.mul(ps, sd * 6))], 1.2, 0.9, true, 30, 0.12);
-  poly3([V.add(pts[6], [0, w[6], 0]), V.add(pts[9], [0, w[9] + 8, 0]), V.add(pts[13], [0, w[13], 0])], 1.2, 0.9, false, 30);
-  // head: eyes + barbels
-  const h0 = pts[0], hf = V.norm(V.sub(pts[0], pts[1])), hs = V.norm(V.cross([0, 1, 0], hf));
-  for (const sd of [1, -1]) { dot3(V.add(V.add(h0, V.mul(hs, sd * 4.5)), [0, 2.5, 0]), 1.8, 1, 50); line3(V.add(h0, V.mul(hf, 4)), V.add(V.add(h0, V.mul(hf, 9)), V.add(V.mul(hs, sd * 4), [0, -3 + Math.sin(t * 3 + sd), 0])), 0.9, 0.8, 30); }
-  // rising bubbles
-  for (let i = 0; i < 14; i++) { const s = i * 13.7, y = ((s * 9 + t * 14) % 150); dot3([Math.sin(s) * 70, y, Math.cos(s * 1.3) * 40], 1.2 + (i % 3) * 0.5, 0.45 * (1 - y / 150), 190); }
-  return 'CYPRINIDAE · Cyprinus spectralis';
-}
-
-// BIRD: glides and flaps in a wide circle above the pad, feathered wings that fold on the upstroke
-function bird(t) {
-  HUE = 205; SC *= 1.3; pad(t, 95 / 1.3);
-  const th = t * 0.55, R = 40;
-  const c = [Math.cos(th) * R, 50 + Math.sin(t * 1.1) * 6, Math.sin(th) * R];
-  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd)), bank = 0.35;
-  const up = V.norm(V.add([0, 1, 0], V.mul(side, -bank)));
-  const ph = t * 4.2, cyc = Math.sin(ph), glide = Math.sin(t * 0.7) > 0.6;
-  const flap = glide ? 0.15 + Math.sin(t * 2) * 0.03 : cyc * 0.8;
-  const fold = glide ? 1 : 0.55 + 0.45 * Math.max(0, cyc);      // wings extend fully on the downstroke
-  const Bp = (a, s, y) => V.add(c, V.add(V.mul(fwd, a), V.add(V.mul(side, s), V.mul(up, y))));
-  tube([Bp(14, 0, 1), Bp(8, 0, 1.5), Bp(0, 0, 1), Bp(-10, 0, 0), Bp(-16, 0, -0.5)], [2.5, 4.5, 5.2, 4, 2], HUE, 1, 0.9, 0.05);
-  dot3(Bp(15, 1.6, 2), 1.4, 1, 50); dot3(Bp(15, -1.6, 2), 1.4, 1, 50);
-  poly3([Bp(16, 0, 1.5), Bp(21, 0, 0.5), Bp(16, 0, -0.3)], 1.4, 1, true, 45, 0.2);   // beak
-  poly3([Bp(-14, 0, 0), Bp(-26, 6, 0), Bp(-28, 0, 0.5), Bp(-26, -6, 0), Bp(-14, 0, 0)], 1.2, 0.9, true, HUE, 0.1); // tail
-  for (const sd of [1, -1]) {
-    const sh = Bp(4, sd * 4, 2);
-    const ua = Math.sin(flap), ca = Math.cos(flap);
-    const elbow = V.add(sh, V.add(V.mul(side, sd * 18 * ca * (0.7 + 0.3 * fold)), V.add(V.mul(up, 18 * ua), V.mul(fwd, -2))));
-    const f2 = flap * (glide ? 1 : 1.35);
-    const tip = V.add(elbow, V.add(V.mul(side, sd * 26 * Math.cos(f2) * fold), V.add(V.mul(up, 26 * Math.sin(f2) * fold), V.mul(fwd, -8 * (1 - fold) - 4))));
-    poly3([sh, elbow, tip], 2, 1);
-    // flight feathers: lines from the wing's arm back to its trailing edge
-    for (let k = 0; k <= 7; k++) {
-      const u = k / 7, base = u < 0.45 ? V.add(sh, V.mul(V.sub(elbow, sh), u / 0.45)) : V.add(elbow, V.mul(V.sub(tip, elbow), (u - 0.45) / 0.55));
-      const flen = 14 - u * 6;
-      line3(base, V.add(base, V.add(V.mul(fwd, -flen), V.mul(up, -1))), 1, 0.7);
-    }
-    poly3([sh, V.add(sh, V.mul(fwd, -14)), V.add(elbow, V.mul(fwd, -12)), V.add(tip, V.mul(fwd, -8)), tip], 1.1, 0.75, false, HUE);
-  }
-  return 'AVES · Hirundo holographica';
-}
-
-// DRAGONFLY: darts and hovers above the pad, 4 independently beating wings
-function dragonfly(t) {
-  HUE = 170; SC *= 1.3; pad(t, 95 / 1.3);
-  // hover-dart flight: smooth path with pauses
-  const seg = Math.floor(t / 2.5), u = (t % 2.5) / 2.5, ease = u < 0.4 ? 0.5 - 0.5 * Math.cos(u / 0.4 * Math.PI) : 1;
-  const spot = (k) => [Math.sin(k * 2.39) * 38, 52 + Math.sin(k * 1.7) * 12, Math.cos(k * 2.39) * 26];
-  const a = spot(seg), b = spot(seg + 1), c = V.add(V.add(a, V.mul(V.sub(b, a), ease)), [0, Math.sin(t * 3) * 1.5, 0]);
-  let fwd = V.norm([b[0] - a[0] + 1e-3, 0, b[2] - a[2]]); const side = V.norm(V.cross([0, 1, 0], fwd)), up = [0, 1, 0];
-  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), V.mul(up, y))));
-  const body = []; for (let i = 0; i < 14; i++) body.push(Bp(8 - i * 3.2, 0, i > 4 ? -(i - 4) * 0.25 : 0));
-  tube(body, body.map((_, i) => (i < 2 ? 3.2 : i < 4 ? 2.6 : 1.4 - i * 0.03)), HUE, 2, 0.9, 0.06);
-  for (const sd of [1, -1]) ring3(Bp(10, sd * 2.4, 0.8), V.mul(fwd, 2.6), V.mul(up, 2.6), 12, 1.3, 1, 140, 0.3);   // big eyes
-  for (const [x, ph, len] of [[3, 0, 26], [-1, 1.3, 24]]) for (const sd of [1, -1]) {
-    const beat = Math.sin(t * 28 + ph) * 0.55;
-    const root = Bp(x, sd * 1.5, 1.5), dir = V.norm(V.add(V.mul(side, sd * Math.cos(beat)), V.mul(up, Math.sin(beat))));
-    const tip = V.add(root, V.mul(dir, len)), lead = V.mul(fwd, 3.5), trail = V.mul(fwd, -3);
-    poly3([root, V.add(V.add(root, V.mul(dir, len * 0.5)), lead), tip, V.add(V.add(root, V.mul(dir, len * 0.55)), trail), root], 1.1, 0.75, true, 180, 0.08);
-    for (let k = 1; k < 5; k++) line3(V.add(root, V.mul(dir, len * k / 5)), V.add(V.add(root, V.mul(dir, len * k / 5)), trail), 0.7, 0.4, 180);
-    dot3(V.add(tip, V.mul(fwd, 1)), 1.1, 0.8, 60);
-  }
-  return 'ODONATA · Anax electrica';
-}
-
-// OCTOPUS: drifts above the pad, mantle breathing, 8 arms curling with travelling waves
-function octopus(t) {
-  HUE = 330; SC *= 1.2; pad(t, 95 / 1.2);
-  const C = [Math.sin(t * 0.3) * 14, 64 + Math.sin(t * 0.7) * 6, 0];
-  const breathe = 1 + 0.07 * Math.sin(t * 1.8);
-  // mantle: a tilted egg of rings
-  const tilt = 0.3 + Math.sin(t * 0.5) * 0.1;
-  const ax = V.norm([Math.sin(tilt) * -0.6, Math.cos(tilt), 0.25]);
-  const s1 = V.norm(V.cross(ax, [0, 0, 1])), s2 = V.norm(V.cross(ax, s1));
-  for (let k = 0; k <= 8; k++) {
-    const u = k / 8, r = Math.sin(Math.max(0.05, u) * Math.PI * 0.95) * 16 * breathe * (1 - u * 0.25);
-    ring3(V.add(C, V.mul(ax, 6 + u * 30)), V.mul(s1, r), V.mul(s2, r), 22, 1.1, 0.8, HUE, 0.04);
-  }
-  for (let m = 0; m < 8; m++) { const a = m / 8 * 6.2832, pts = []; for (let k = 0; k <= 8; k++) { const u = k / 8, r = Math.sin(Math.max(0.05, u) * Math.PI * 0.95) * 16 * breathe * (1 - u * 0.25); pts.push(V.add(V.add(C, V.mul(ax, 6 + u * 30)), V.add(V.mul(s1, Math.cos(a) * r), V.mul(s2, Math.sin(a) * r)))); } poly3(pts, 0.9, 0.5); }
-  for (const sd of [1, -1]) { const e = V.add(V.add(C, V.mul(ax, 9)), V.mul(s1, sd * 11)); ring3(e, V.mul(s2, 2.6), V.mul(ax, 2), 12, 1.4, 1, 50, 0.2); line3(V.add(e, V.mul(s2, -1.6)), V.add(e, V.mul(s2, 1.6)), 1.4, 1, 0); }
-  // arms
-  for (let m = 0; m < 8; m++) {
-    const a0 = m / 8 * 6.2832 + 0.2, pts = [], rad = [];
-    let p = V.add(C, [Math.cos(a0) * 9, -2, Math.sin(a0) * 9]);
-    let dir = V.norm([Math.cos(a0), -0.9, Math.sin(a0)]);
-    for (let i = 0; i < 20; i++) {
-      pts.push(p); rad.push(2.6 * (1 - i / 20) + 0.3);
-      const curl = Math.sin(t * 1.6 - i * 0.35 + m * 0.8) * 0.28 + (i > 12 ? 0.12 : 0);
-      const outv = V.norm([Math.cos(a0), 0, Math.sin(a0)]);
-      dir = V.norm(V.add(dir, V.add(V.mul(outv, curl * 0.6), [0, curl * 0.5 - 0.02, 0])));
-      p = V.add(p, V.mul(dir, 3.2));
-    }
-    poly3(pts, 1.6, 0.9); poly3(pts.map((q, i) => V.add(q, [0, rad[i], 0])), 0.8, 0.5);
-    for (let i = 2; i < 18; i += 2) dot3(pts[i], 0.9 + rad[i] * 0.25, 0.7, 20);     // suckers
-  }
-  for (let i = 0; i < 10; i++) { const s = i * 31.7, y = ((s * 5 + t * 10) % 140); dot3([Math.sin(s) * 60, y, Math.cos(s) * 30], 1.2, 0.4 * (1 - y / 140), 190); }
-  return 'OCTOPODA · Octopus prismaticus';
-}
-
-// SEAHORSE: bobs upright, curled tail, fluttering dorsal fin, snout and coronet
-function seahorse(t) {
-  HUE = 45; SC *= 1.5; pad(t, 95 / 1.5);
-  const C = [Math.sin(t * 0.4) * 12, 46 + Math.sin(t * 1.2) * 4, Math.cos(t * 0.4) * 6];
-  const turn = Math.sin(t * 0.35) * 0.9, fwd = [Math.cos(turn), 0, Math.sin(turn)], side = V.norm(V.cross([0, 1, 0], fwd));
-  const S2 = (x, y, z = 0) => V.add(C, V.add(V.mul(fwd, x), V.add([0, y, 0], V.mul(side, z))));
-  // spine from head down to the curled tail (2D profile in the fwd/up plane)
-  const prof = [[2, 22], [4, 17], [5, 11], [5, 5], [3.5, -1], [1.5, -7], [-0.5, -12], [-2, -17], [-2, -21], [0, -24], [3, -25], [5, -23], [5, -20], [3, -19]];
-  const rad = [4, 5.2, 6, 6.2, 5.8, 4.8, 3.8, 2.8, 2.2, 1.7, 1.4, 1.2, 1, 0.8];
-  const sw = Math.sin(t * 1.6) * 0.8;
-  const spine = prof.map(([x, y], i) => S2(x + (i > 8 ? sw * (i - 8) * 0.3 : 0), y));
-  tube(spine, rad, HUE, 1, 0.9, 0.05);
-  for (let i = 0; i < spine.length; i++) if (i % 1 === 0) dot3(V.add(spine[i], V.mul(fwd, -rad[i])), 1, 0.8, 30);   // ridge knobs
-  // head + snout + coronet
-  const hd = S2(-1, 25); blob(hd, fwd, side, 5, 3.6, 4, 1, HUE, 0.08);
-  tube([S2(1, 26), S2(6, 27), S2(11, 27.5)], [2.2, 1.6, 1.4], HUE, 1, 0.9, 0.08);
-  poly3([S2(-2, 28), S2(-1, 32), S2(-3, 33), S2(-4, 30)], 1.2, 1, true, 60, 0.2);
-  for (const sd of [1, -1]) dot3(S2(1, 26.5, sd * 3), 1.6, 1, 190);
-  // dorsal fin: fan of rays on the back, fluttering fast
-  for (let k = 0; k <= 7; k++) { const y = 6 - k * 1.6, fl = Math.sin(t * 22 + k * 0.8) * 2.5; line3(S2(-5, y), V.add(S2(-11, y + 1), V.mul(side, fl)), 1, 0.7, 60); }
-  for (const sd of [1, -1]) { const fl = Math.sin(t * 20 + sd) * 2; poly3([S2(2, 20, sd * 4), S2(-1, 22, sd * (8 + fl)), S2(-2, 18, sd * (7 + fl))], 1, 0.8, true, 60, 0.15); }
-  for (let i = 0; i < 9; i++) { const s = i * 17.3, y = ((s * 7 + t * 8) % 90); dot3([Math.sin(s) * 40, y, Math.cos(s) * 20], 1.1, 0.45 * (1 - y / 90), 190); }
-  return 'SYNGNATHIDAE · Hippocampus luxa';
-}
-
-// BEE: hovers between glowing flowers, buzzing wings, striped abdomen
-function bee(t) {
-  HUE = 48; SC *= 1.4; pad(t, 95 / 1.4);
-  const flowers = [[-34, 0, 8], [30, 0, -10], [4, 0, 26]];
-  flowers.forEach(([x, , z], k) => {                    // stems + petals
-    const top = [x, 26 + k * 4, z];
-    poly3([[x, 0, z], [x + Math.sin(t + k) * 1.5, 13, z], top], 1.4, 0.8, false, 120);
-    for (let p = 0; p < 6; p++) { const a = p / 6 * 6.2832 + t * 0.2; ring3(V.add(top, [Math.cos(a) * 5, 0, Math.sin(a) * 5]), [Math.cos(a) * 3.5, 0, Math.sin(a) * 3.5], [-Math.sin(a) * 2, 0.6, Math.cos(a) * 2], 10, 1, 0.9, 300 + k * 20, 0.12); }
-    dot3(top, 2.6, 1, 50);
-  });
-  // flight: visit each flower, hover, move on
-  const k = Math.floor(t / 3) % 3, u = (t % 3) / 3, from = flowers[(k + 2) % 3], to = flowers[k];
-  const goTo = (f) => [f[0], 26 + flowers.indexOf(f) * 4 + 10, f[2]];
-  const e = u < 0.45 ? 0.5 - 0.5 * Math.cos(u / 0.45 * Math.PI) : 1;
-  const A = goTo(from), Bb = goTo(to);
-  const c = V.add(V.add(A, V.mul(V.sub(Bb, A), e)), [Math.sin(t * 7) * 0.8, Math.sin(t * 5) * 1.2 + Math.sin(e * Math.PI) * 10, 0]);
-  const fwd = V.norm([Bb[0] - A[0] + 1e-3, 0, Bb[2] - A[2]]), side = V.norm(V.cross([0, 1, 0], fwd));
-  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), [0, y, 0])));
-  blob(Bp(-6, 0, -1), fwd, side, 7, 5, 5, 2, 45, 0.07);
-  for (let i = -1; i <= 1; i++) ring3(Bp(-6 + i * 3.2, 0, -1), V.mul(side, 5 * Math.sqrt(1 - (i / 2.2) ** 2)), [0, 5 * Math.sqrt(1 - (i / 2.2) ** 2), 0], 14, 2, 1, i ? 40 : 0, 0);   // stripes
-  blob(Bp(2, 0, 0), fwd, side, 3.6, 3.4, 3.4, 1, 40, 0.1);
-  blob(Bp(7, 0, 0.5), fwd, side, 2.6, 2.8, 2.6, 1, 45, 0.1);
-  line3(Bp(-13, 0, -1.5), Bp(-15, 0, -2.5), 1.2, 1, 0);
-  for (const sd of [1, -1]) {
-    const beat = Math.sin(t * 40 + sd) * 0.7;
-    const dir = V.norm(V.add(V.mul(side, sd * Math.cos(beat)), [0, Math.sin(beat) + 0.3, 0]));
-    const r = Bp(1, sd * 2, 2.5);
-    poly3([r, V.add(V.add(r, V.mul(dir, 6)), V.mul(fwd, 2)), V.add(r, V.mul(dir, 11)), V.add(V.add(r, V.mul(dir, 6)), V.mul(fwd, -3)), r], 1, 0.7, true, 190, 0.1);
-    poly3([Bp(8, sd, 2), Bp(10, sd * 2.5, 5), Bp(12, sd * 3, 6)], 1, 0.9);
-    for (let l = 0; l < 3; l++) poly3([Bp(3 - l * 2, sd * 2.5, -2), Bp(3 - l * 2.5, sd * 5, -5), Bp(2 - l * 3, sd * 5.5, -8)], 1, 0.7);
-  }
-  return 'APIDAE · Apis aurifera';
-}
-
-// MANTA RAY: glides in a wide circle, wingtips undulating, tail streaming behind
-function manta(t) {
-  HUE = 220; SC *= 1.15; pad(t, 95 / 1.15);
-  const th = t * 0.35, R = 34, c = [Math.cos(th) * R, 46 + Math.sin(t * 0.6) * 6, Math.sin(th) * R];
-  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd));
-  const bank = 0.25, up = V.norm(V.add([0, 1, 0], V.mul(side, -bank)));
-  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), V.mul(up, y))));
-  // wing surface: grid of span (s) x chord (x) with a travelling vertical wave
-  const span = 46, rows = 7, cols = 12, grid = [];
-  for (let i = 0; i <= rows; i++) {
-    const row = [], v = i / rows;                         // chord position (front 0 .. back 1)
-    for (let j = -cols; j <= cols; j++) {
-      const sN = j / cols, s = sN * span;
-      const chord = 22 * (1 - Math.pow(Math.abs(sN), 1.6)) + 4;
-      const x = 12 - v * chord - Math.abs(sN) * 8;
-      const wave = Math.sin(t * 2.4 - Math.abs(sN) * 2.4 - v * 0.8) * Math.pow(Math.abs(sN), 1.4) * 14;
-      row.push(Bp(x, s, wave + (1 - Math.abs(sN)) * 2));
-    }
-    grid.push(row);
-  }
-  grid.forEach((row, i) => poly3(row, i === 0 || i === rows ? 1.6 : 0.8, i === 0 || i === rows ? 1 : 0.45));
-  for (let j = 0; j < grid[0].length; j += 2) poly3(grid.map((r) => r[j]), 0.8, 0.45);
-  // cephalic fins + mouth, eyes, tail
-  for (const sd of [1, -1]) { poly3([Bp(12, sd * 6, 2), Bp(19, sd * 8, 1 + Math.sin(t * 2 + sd)), Bp(19, sd * 5, 0)], 1.4, 1, true, 200, 0.15); dot3(Bp(10, sd * 9, 3), 1.6, 1, 50); }
-  const tail = []; for (let i = 0; i < 16; i++) tail.push(Bp(-12 - i * 2.6, Math.sin(t * 2 - i * 0.3) * i * 0.25, Math.sin(t * 1.7 - i * 0.25) * i * 0.18));
-  poly3(tail, 1.2, 0.9);
-  ring3(Bp(-2, 0, 2.5), V.mul(fwd, 9), V.mul(side, 6), 18, 1.2, 0.9, 200, 0.08);
-  return 'MOBULIDAE · Mobula aetherea';
-}
-
-// RHINO BEETLE: lumbers round the pad on 6 legs, horn up, wing cases split and flutter now and then
-function beetle(t) {
-  HUE = 140; SC *= 1.8; pad(t, 105 / 1.8);
-  const legs = [{ hip: [5, 5, -1], reach: 14, spread: 20, L: 14, off: 0 }, { hip: [0, 5, -1], reach: 1, spread: 23, L: 15, off: 0.5 }, { hip: [-5, 5, -1], reach: -14, spread: 21, L: 15, off: 0 }];
-  const w = walker(t, { R: 26, turn: 0.4, freq: 1.4, legs, height: 10, lift: 4, duty: 0.6, bob: 0.4 });
-  const { B, bf, bs, body } = w;
-  const far = (L) => L[1][2] > body[2];
-  drawLegs(w.legs, far, 1.6);
-  const open = Math.max(0, Math.sin(t * 0.8) - 0.75) * 4;          // occasional wing-case flutter
-  for (const sd of [1, -1]) {
-    for (let k = 0; k <= 4; k++) {
-      const u = k / 4, r = Math.sin(0.25 + u * 2.6);
-      const p0 = B(-2 - u * 16 + 6, sd * 0.5, 6 + r * 4 + open * 3), p1 = B(-2 - u * 16 + 6, sd * (9 * r + 1), 2 + r * 3 + open * 2);
-      line3(p0, p1, 1.1, 0.8);
-    }
-    poly3([B(4, sd * 0.5, 9 + open * 3), B(-6, sd * (1 + open), 11 + open * 4), B(-16, sd * 1, 7 + open * 2)], 1.4, 1);
-    poly3([B(4, sd * 9, 4), B(-6, sd * 10, 4), B(-14, sd * 6, 3)], 1.4, 0.9);
-    if (open > 0.2) { const b = Math.sin(t * 30) * 0.4; poly3([B(-4, sd * 3, 10), B(-12, sd * (16 + b * 6), 14 + b * 8), B(-20, sd * 10, 10)], 1, 0.6, true, 190, 0.08); }
-  }
-  blob(B(8, 0, 2), bf, bs, 5, 7, 4, 1, HUE, 0.08);                  // pronotum
-  blob(B(14, 0, 1), bf, bs, 3, 4, 3, 1, HUE, 0.08);                 // head
-  poly3([B(15, 0, 3), B(20, 0, 7), B(23, 0, 14), B(21, 0, 17)], 2.2, 1, false, 100);   // horn
-  poly3([B(9, 0, 6), B(13, 0, 9), B(15, 0, 9)], 1.8, 1, false, 100);
-  for (const sd of [1, -1]) dot3(B(15, sd * 3, 2), 1.4, 1, 50);
-  drawLegs(w.legs, (L) => !far(L), 1.6);
-  return 'SCARABAEIDAE · Dynastes radians';
-}
-
-// GECKO: sprawling diagonal gait, spine bending side to side, tail swaying
-function gecko(t) {
-  HUE = 95; SC *= 1.6; pad(t, 105 / 1.6);
-  const legs = [{ hip: [7, 3, -1], reach: 12, spread: 17, L: 11, off: 0 }, { hip: [-7, 3, -1], reach: -10, spread: 16, L: 11, off: 0.5 }];
-  const w = walker(t, { R: 30, turn: 0.55, freq: 1.8, legs, height: 5, lift: 4, duty: 0.6, bob: 0.2, sideShift: 0.5 });
-  const { B, bf, bs, body } = w;
-  const bend = Math.sin(t * 1.8 * 6.2832) * 2.2;                // body sways with the stride
-  const sp = []; for (let i = 0; i <= 18; i++) { const x = 16 - i * 2.4; sp.push(B(x, Math.sin(i * 0.35 - t * 1.8 * 6.2832) * (i > 8 ? (i - 8) * 0.55 : bend * 0.4), i > 9 ? -(i - 9) * 0.15 : 0)); }
-  const rad = sp.map((_, i) => i < 3 ? 3 + i * 0.4 : i < 9 ? 4 - Math.abs(i - 6) * 0.15 : Math.max(0.4, 3.4 - (i - 9) * 0.35));
-  const far = (L) => L[1][2] > body[2];
-  drawLegs(w.legs, far, 1.4);
-  tube(sp, rad, HUE, 2, 0.9, 0.05);
-  for (let i = 4; i < 16; i += 2) dot3(V.add(sp[i], [0, rad[i] * 0.8, 0]), 1.2, 0.8, 50);
-  for (const sd of [1, -1]) dot3(B(15, sd * 2.4, 2), 1.8, 1, 50);
-  w.legs.forEach((L) => { const toes = L[2]; for (let k = -1; k <= 1; k++) line3(toes, V.add(toes, V.add(V.mul(bf, 2.5), V.mul(bs, k * 2))), 1, 0.8); });
-  drawLegs(w.legs, (L) => !far(L), 1.4);
-  return 'GEKKONIDAE · Phelsuma neona';
-}
-
-// FROG: crouches, breathes, then leaps across the pad and lands
-function frog(t) {
-  HUE = 125; SC *= 1.6; pad(t, 105 / 1.6);
-  const T = 2.6, k = Math.floor(t / T), u = (t % T) / T;
-  const spot = (n) => [Math.sin(n * 2.1) * 26, 0, Math.cos(n * 2.1) * 18];
-  const A = spot(k), Bq = spot(k + 1);
-  const jump = u > 0.55 && u < 0.85 ? (u - 0.55) / 0.3 : u >= 0.85 ? 1 : 0;
-  const pos = V.add(A, V.mul(V.sub(Bq, A), jump));
-  const hgt = Math.sin(jump * Math.PI) * 26;
-  const fwd = V.norm([Bq[0] - A[0] + 1e-3, 0, Bq[2] - A[2]]), side = V.norm(V.cross([0, 1, 0], fwd));
-  const stretch = jump > 0 && jump < 1 ? 1 : 0, crouch = u > 0.45 && u < 0.55 ? (u - 0.45) / 0.1 : 0;
-  const pitch = stretch ? 0.5 - jump * 0.9 : 0.35;
-  const c = V.add(pos, [0, 6 + hgt - crouch * 1.5, 0]);
-  const fp = V.norm(V.add(V.mul(fwd, Math.cos(pitch)), [0, Math.sin(pitch), 0])), up = V.norm(V.cross(side, fp));
-  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fp, x), V.add(V.mul(side, s), V.mul(up, y))));
-  blob(Bp(0, 0, 2), fp, side, 10, 7, 5, 2, HUE, 0.06);
-  blob(Bp(9, 0, 3), fp, side, 5, 6, 3.5, 1, HUE, 0.06);
-  const breath = 1 + Math.max(0, Math.sin(t * 5)) * 0.35 * (1 - stretch);
-  ring3(Bp(9, 0, 0), V.mul(fp, 3 * breath), V.mul(side, 4 * breath), 14, 1, 0.8, 60, 0.15);   // throat
-  for (const sd of [1, -1]) {
-    ring3(Bp(10, sd * 4, 6.5), V.mul(fp, 2.2), V.mul(up, 2.2), 12, 1.4, 1, 50, 0.3);
-    // back legs: folded when sitting, extended in the leap
-    const hip = Bp(-7, sd * 5, 1);
-    const ext = stretch ? 1 : 0;
-    const kneeP = ext ? Bp(-14, sd * 9, -2) : V.add(Bp(-2, sd * 11, -3), [0, -2, 0]);
-    const ankle = ext ? Bp(-24, sd * 8, -4) : V.add(Bp(-10, sd * 9, -5), [0, -c[1] + 1.5 + (hgt > 0 ? hgt * 0 : 0), 0]);
-    const foot = ext ? Bp(-32, sd * 9, -5) : V.add(ankle, V.mul(fwd, 6));
-    poly3([hip, kneeP, ankle, foot], 1.8, 1);
-    // front legs
-    const sh = Bp(7, sd * 4, -1), fh = ext ? Bp(14, sd * 7, -8) : [Bp(10, sd * 7, 0)[0], 0.5, Bp(10, sd * 7, 0)[2]];
-    poly3([sh, V.add(V.mul(V.add(sh, fh), 0.5), V.mul(side, sd * 2)), fh], 1.4, 1);
-  }
-  for (let i = 0; i < 6; i++) dot3(Bp(-4 + (i % 3) * 4, (i < 3 ? 1 : -1) * 3, 6.5), 1.2, 0.8, 90);
-  if (jump === 0 && u < 0.4) for (let r = 0; r < 2; r++) { const q = (u / 0.4 + r * 0.5) % 1; ring3(A, [12 + q * 20, 0, 0], [0, 0, 12 + q * 20], 30, 1, 0.4 * (1 - q)); }   // landing ripple
-  return 'ANURA · Agalychnis lumina';
-}
-
-// SEA TURTLE: glides in a circle, flippers rowing, domed shell with scute pattern
-function turtle(t) {
-  HUE = 160; SC *= 1.2; pad(t, 95 / 1.2);
-  const th = t * 0.3, R = 34, c = [Math.cos(th) * R, 44 + Math.sin(t * 0.8) * 4, Math.sin(th) * R];
-  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd)), up = [0, 1, 0];
-  const Bp = (x, s, y) => V.add(c, V.add(V.mul(fwd, x), V.add(V.mul(side, s), V.mul(up, y))));
-  for (let k = 0; k <= 4; k++) { const v = k / 4, r = Math.cos(v * Math.PI / 2); ring3(Bp(0, 0, v * 9), V.mul(fwd, 20 * r), V.mul(side, 15 * r), 30, k ? 1.1 : 1.6, 0.85, HUE, k === 4 ? 0.1 : 0.04); }
-  for (let m = 0; m < 10; m++) { const a = m / 10 * 6.2832, pts = []; for (let k = 0; k <= 6; k++) { const v = k / 6, r = Math.cos(v * Math.PI / 2); pts.push(Bp(Math.cos(a) * 20 * r, Math.sin(a) * 15 * r, v * 9)); } poly3(pts, 0.8, 0.5); }
-  ring3(Bp(0, 0, -1), V.mul(fwd, 19), V.mul(side, 14), 28, 1, 0.6);   // plastron edge
-  // head
-  tube([Bp(18, 0, 1), Bp(24, 0, 2), Bp(29, 0, 2.5)], [3, 3.4, 3], HUE, 1, 0.9, 0.06);
-  for (const sd of [1, -1]) dot3(Bp(28, sd * 2.6, 4), 1.4, 1, 50);
-  // flippers: front ones row in big strokes, back ones steer
-  const st = Math.sin(t * 1.6);
-  for (const sd of [1, -1]) {
-    const root = Bp(10, sd * 12, 1), tip = Bp(2 - st * 8, sd * (34 + st * 2), st * 9), mid = Bp(9 - st * 3, sd * 26, st * 5 + 1);
-    poly3([root, mid, tip, Bp(2, sd * 22, st * 3), Bp(4, sd * 13, 0)], 1.4, 1, true, 170, 0.1);
-    const r2 = Bp(-15, sd * 9, 0), t2 = Bp(-24, sd * (14 + Math.sin(t * 1.6 + 1) * 2), Math.sin(t * 1.6 + 1) * 2);
-    poly3([r2, t2, Bp(-19, sd * 6, 0)], 1.3, 0.9, true, 170, 0.1);
-  }
-  line3(Bp(-19, 0, 0), Bp(-25, 0, -1), 1.2, 0.8);
-  for (let i = 0; i < 10; i++) { const s = i * 19.3, y = ((s * 6 + t * 9) % 120); dot3([Math.sin(s) * 70, y, Math.cos(s) * 40], 1.2, 0.4 * (1 - y / 120), 190); }
-  return 'CHELONIIDAE · Chelonia astralis';
-}
-
-// PRAYING MANTIS: sways on its legs, head swivelling, then strikes with its forelegs
-function mantis(t) {
-  HUE = 100; SC *= 1.7; pad(t, 105 / 1.7);
-  const turn = Math.sin(t * 0.25) * 1.2, fwd = [Math.cos(turn), 0, Math.sin(turn)], side = V.norm(V.cross([0, 1, 0], fwd));
-  const sway = Math.sin(t * 1.3) * 1.8;
-  const base = V.add([0, 0, 0], V.mul(side, sway * 0.3));
-  const Bp = (x, s, y) => V.add(base, V.add(V.mul(fwd, x), V.add(V.mul(side, s + sway * (y / 30)), [0, y, 0])));
-  // long abdomen and thorax
-  tube([Bp(-24, 0, 12), Bp(-16, 0, 13), Bp(-8, 0, 14), Bp(-2, 0, 15)], [2, 3.6, 3.8, 2.6], HUE, 1, 0.9, 0.05);
-  tube([Bp(-2, 0, 15), Bp(4, 0, 21), Bp(8, 0, 27)], [1.6, 1.4, 1.5], HUE, 1, 0.9, 0.05);
-  // triangular head swivelling
-  const look = Math.sin(t * 0.9) * 0.6, hf = V.norm(V.add(V.mul(fwd, Math.cos(look)), V.mul(side, Math.sin(look)))), hs = V.norm(V.cross([0, 1, 0], hf));
-  const H0 = Bp(9, 0, 29);
-  poly3([V.add(H0, V.mul(hs, 4)), V.add(H0, V.mul(hf, 4)), V.add(H0, V.mul(hs, -4)), V.add(H0, [0, 2, 0]), V.add(H0, V.mul(hs, 4))], 1.4, 1, true, HUE, 0.12);
-  for (const sd of [1, -1]) { dot3(V.add(H0, V.mul(hs, sd * 3.6)), 2, 1, 60); poly3([V.add(H0, [0, 2, 0]), V.add(V.add(H0, V.mul(hf, 8)), V.add(V.mul(hs, sd * 5), [0, 9, 0])), V.add(V.add(H0, V.mul(hf, 14)), V.add(V.mul(hs, sd * 8), [0, 12, 0]))], 0.9, 0.8); }
-  // raptorial forelegs: folded, then a quick strike every few seconds
-  const ph = t % 4.5, strike = ph > 3.6 && ph < 4.0 ? Math.sin((ph - 3.6) / 0.4 * Math.PI) : 0;
-  for (const sd of [1, -1]) {
-    const sh = Bp(6, sd * 2, 24), el = Bp(10 + strike * 10, sd * 4, 18 + strike * 6), wr = Bp(6 + strike * 22, sd * 3, 26 + strike * 2);
-    const cl = Bp(9 + strike * 26, sd * 3, 22 - strike * 2);
-    poly3([sh, el, wr, cl], 2, 1);
-    for (let k = 1; k < 4; k++) line3(V.add(el, V.mul(V.sub(wr, el), k / 4)), V.add(V.add(el, V.mul(V.sub(wr, el), k / 4)), [0, -1.5, 0]), 0.8, 0.7);
-    // four walking legs
-    for (const [hx, fx, fs] of [[-1, 8, 16], [-5, -16, 15]]) { const hip = Bp(hx, sd * 2, 14), foot = Bp(fx, sd * fs, 0); poly3([hip, knee(hip, foot, 13, V.mul(side, sd)), foot], 1.2, 0.9); }
-  }
-  // folded wings on the abdomen
-  for (const sd of [1, -1]) poly3([Bp(-2, sd * 1, 16.5), Bp(-14, sd * 4, 15.5), Bp(-26, sd * 1, 13)], 1, 0.7, false, 120);
-  return 'MANTODEA · Mantis religiosa lux';
-}
-
-// SHARK: patrols in a circle, tail sweeping, dorsal fin cutting through
-function shark(t) {
-  HUE = 200; SC *= 1.1; pad(t, 95 / 1.1);
-  const N = 24, L = 84, pts = [], w = [];
-  for (let i = 0; i < N; i++) {
-    const u = i / (N - 1), s = t * 0.42 - u * L / 46;
-    const wave = Math.sin(t * 3 - u * 4.5) * u * u * 8;
-    const r = 46 + wave;
-    pts.push([Math.cos(s) * r, 42 + Math.sin(t * 0.5) * 4, Math.sin(s) * r]);
-    w.push(u < 0.2 ? 3 + u * 40 : u < 0.5 ? 11 : 11 * (1 - (u - 0.5) / 0.5) + 1);
-  }
-  const fr = (i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N - 1, i + 1)]; const f = V.norm(V.sub(a, b)); return [f, V.norm(V.cross([0, 1, 0], f))]; };
-  for (let i = 0; i < N; i += 2) { const [, s] = fr(i); ring3(pts[i], V.mul(s, w[i] * 0.75), [0, w[i] * 0.8, 0], 18, 1.1, 0.8, HUE, 0.04); }
-  for (const k of [1, -1]) poly3(pts.map((p, i) => V.add(p, V.mul(fr(i)[1], k * w[i] * 0.75))), 1.3, 0.9);
-  poly3(pts.map((p, i) => V.add(p, [0, w[i] * 0.8, 0])), 1.2, 0.8);
-  poly3(pts.map((p, i) => V.add(p, [0, -w[i] * 0.6, 0])), 1, 0.5);
-  // dorsal fin, pectorals, tail
-  const d = 9, [df] = fr(d);
-  poly3([V.add(pts[d - 2], [0, w[d - 2] * 0.8, 0]), V.add(V.add(pts[d + 1], [0, w[d] + 14, 0]), V.mul(df, -3)), V.add(pts[d + 3], [0, w[d + 3] * 0.8, 0])], 1.6, 1, true, HUE, 0.1);
-  const pc = 7, [pf, ps] = fr(pc);
-  for (const sd of [1, -1]) poly3([V.add(pts[pc], V.mul(ps, sd * w[pc] * 0.6)), V.add(V.add(pts[pc + 3], V.mul(ps, sd * 24)), [0, -8, 0]), V.add(pts[pc + 3], V.mul(ps, sd * w[pc + 3] * 0.6))], 1.4, 1, true, HUE, 0.1);
-  const tl = pts[N - 1], [tf, ts] = fr(N - 1), tf2 = V.mul(tf, -1);
-  poly3([tl, V.add(V.add(tl, V.mul(tf2, 10)), [0, 18, 0]), V.add(tl, V.mul(tf2, 4)), V.add(V.add(tl, V.mul(tf2, 8)), [0, -10, 0]), tl], 1.6, 1, true, HUE, 0.1);
-  const [hf, hs] = fr(0);
-  for (const sd of [1, -1]) { dot3(V.add(V.add(pts[2], V.mul(hs, sd * w[2] * 0.6)), [0, 2, 0]), 1.6, 1, 50); for (let g2 = 0; g2 < 4; g2++) line3(V.add(V.add(pts[4 + g2 * 0.5 | 0], V.mul(hs, sd * w[4] * 0.7)), [0, 3 - g2 * 0.5, 0]), V.add(V.add(pts[4 + g2 * 0.5 | 0], V.mul(hs, sd * w[4] * 0.7)), [0, -2, 0]), 0.8, 0.6); }
-  poly3([V.add(pts[1], V.add(V.mul(hs, 3), [0, -3, 0])), V.add(pts[0], [0, -2.5, 0]), V.add(pts[1], V.add(V.mul(hs, -3), [0, -3, 0]))], 1, 0.8, false, 0);
-  for (let i = 0; i < 12; i++) { const s = i * 23.1, y = ((s * 6 + t * 12) % 130); dot3([Math.sin(s) * 75, y, Math.cos(s) * 42], 1.1, 0.4 * (1 - y / 130), 190); }
-  return 'LAMNIDAE · Carcharodon spectra';
-}
-
-// FIREFLIES: a swarm drifting over glowing grass, blinking in waves
-function fireflies(t) {
-  HUE = 70; pad(t, 95);
-  for (let i = 0; i < 40; i++) {                                     // grass blades
-    const a = i * 2.39996, r = 20 + (i * 37 % 70), x = Math.cos(a) * r, z = Math.sin(a) * r * 0.8, h = 12 + (i * 13 % 14);
-    const bend = Math.sin(t * 1.1 + i) * 2.5;
-    poly3([[x, 0, z], [x + bend * 0.4, h * 0.5, z], [x + bend, h, z + bend * 0.3]], 1, 0.55, false, 110);
-  }
-  for (let i = 0; i < 34; i++) {
-    const s = i * 12.9898, sp = 0.15 + (i % 5) * 0.03;
-    const p = [Math.sin(t * sp + s) * 70 + Math.sin(t * sp * 2.3 + s * 2) * 14, 24 + 30 * (0.5 + 0.5 * Math.sin(t * sp * 1.7 + s * 3)) + Math.sin(t * 2 + s) * 3, Math.cos(t * sp * 0.8 + s) * 46];
-    const wave = Math.sin(t * 1.4 - p[0] * 0.03 + Math.sin(s) * 2);
-    const glowA = Math.pow(Math.max(0, wave), 6);
-    dot3(p, 1 + glowA * 3.2, 0.25 + glowA, 65);
-    if (glowA > 0.2) ring3(p, [5 * glowA, 0, 0], [0, 5 * glowA, 0], 14, 1, 0.5 * glowA, 60, 0.15);
-    const prev = [Math.sin((t - 0.25) * sp + s) * 70 + Math.sin((t - 0.25) * sp * 2.3 + s * 2) * 14, p[1], Math.cos((t - 0.25) * sp * 0.8 + s) * 46];
-    line3(prev, p, 0.6, 0.15, 65);
-  }
-  return 'LAMPYRIDAE · Photinus pyralis';
-}
-
-const CREATURES = [['Spider', spider], ['Koi', koi], ['Dragonfly', dragonfly], ['Gecko', gecko], ['Octopus', octopus], ['Centipede', centipede],
-  ['Bird', bird], ['Frog', frog], ['Jellyfish', jellyfish], ['Scorpion', scorpion], ['Sea turtle', turtle], ['Bee', bee], ['Beetle', beetle],
-  ['Seahorse', seahorse], ['Mantis', mantis], ['Crab', crab], ['Shark', shark], ['Butterfly', butterfly], ['Manta ray', manta],
-  ['Ant', ant], ['Fireflies', fireflies], ['Snake', snake]];
-const CYCLE = 24;                       // seconds per creature when auto-cycling
-
-// ---------- frame
-let t0 = performance.now(), filmT = null;
+// ------------------------------------------------------------------ frame
+const hsl = { h: 0, s: 1, l: 0.6 };
+let cur = -1, t0 = performance.now(), filmT = null;
 function render(t) {
-  const n = CREATURES.length;
-  const idx = S.auto ? Math.floor(t / CYCLE) % n : S.creature;
+  if (!ready || !loaded.length) return;
+  const n = loaded.length;
+  const idx = S.auto ? Math.floor(t / CYCLE) % n : Math.min(S.creature, n - 1);
   const lt = S.auto ? t % CYCLE : t;
-  const fade = S.auto ? Math.min(1, lt / 1.2, (CYCLE - lt) / 1.2) : 1;
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-  const m = Math.min(W, H);
-  SC = m / 225; CX = W / 2; CY = H * 0.72;
-  g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; g.lineJoin = 'round';
-  g.globalAlpha = fade * (0.92 + 0.08 * Math.sin(t * 37) * Math.sin(t * 3.1));   // hologram flicker
-  const label = CREATURES[idx][1](t + idx * 13.7);
-  // bloom: shrink the frame, blur it by scaling, add it back
-  gg.globalCompositeOperation = 'source-over'; gg.clearRect(0, 0, glow.width, glow.height);
-  gg.drawImage(cv, 0, 0, glow.width, glow.height);
-  g.globalAlpha = 0.9 * fade; g.imageSmoothingEnabled = true;
-  g.filter = 'none'; g.drawImage(glow, 0, 0, W, H);
-  g.globalAlpha = 0.5 * fade; g.drawImage(glow, -W * 0.004, -H * 0.004, W * 1.008, H * 1.008);
-  // caption
-  if (S.label) {
-    g.globalAlpha = 0.75 * fade; g.font = `600 ${Math.round(m * 0.032)}px ui-monospace, Menlo, monospace`;
-    g.textAlign = 'center'; g.fillStyle = `hsla(${HUE},100%,70%,0.8)`;
-    g.fillText(label.toUpperCase(), W / 2, H * 0.93);
-  }
-  g.globalAlpha = 1;
-  cv.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flipV ? -1 : 1})`;
+  const fade = S.auto ? Math.min(1, lt / 1.0, (CYCLE - lt) / 1.0) : 1;
+  if (idx !== cur) { holder.clear(); holder.add(loaded[idx].wrap); cur = idx; document.getElementById('label').textContent = loaded[idx].c.sci; }
+  const L = loaded[idx];
+  holoUniforms.uColor.value.setHSL(L.c.hue, 1, 0.58);
+  wireMat.color.copy(holoUniforms.uColor.value);
+  pad.children.forEach((o) => o.material && o.material.color && o.material.color.copy && o.material !== beamMat && o.material.color.setHSL(L.c.hue, 1, o === disc ? 0.12 : 0.6));
+  ticks.children.forEach((o) => o.material.color.setHSL(L.c.hue, 1, 0.6));
+  pts.material.color.setHSL(L.c.hue, 1, 0.8);
+  holoUniforms.uTime.value = t; holoUniforms.uFade.value = fade;
+  pad.visible = !!L.c.pad;
+  L.mixer.setTime((t % 600) * (L.c.animSpeed || 1));
+  place(L, t);
+  ticks.rotation.y = t * 0.15;
+  const sw = (t * 0.6) % 1; sweepRing.scale.setScalar(0.05 + sw); sweepRing.material.opacity = 0.35 * (1 - sw);
+  const pa = pgeo.attributes.position.array;
+  for (let i = 0; i < NP; i++) pa[i * 3 + 1] = ((pseed[i] * 1.6 + t * (0.05 + pseed[i] * 0.08)) % 1.6);
+  pgeo.attributes.position.needsUpdate = true;
+  // camera: slight slow drift
+  // frame the whole animal: aim at its middle and back off enough to fit its height and length
+  const ca = Math.sin(t * 0.07) * 0.25, ly = L.c.move === 'walk' ? L.h * 0.5 : (L.c.height || 0.6) + 0.1;
+  const dist = Math.max(L.c.pad ? 4.0 : 3.2, L.h * 2.6, L.len * 1.9);
+  camera.position.set(Math.sin(ca) * dist, ly + 0.75, Math.cos(ca) * dist);
+  camera.lookAt(0, ly, 0);
+  renderer.domElement.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flipV ? -1 : 1})`;
+  document.getElementById('label').style.opacity = S.label ? 0.8 * fade : 0;
+  composer.render();
 }
 function loop(now) { if (filmT === null) { render(Math.max(0, (now - t0) / 1000)); requestAnimationFrame(loop); } }
 requestAnimationFrame(loop);
-window.__film = (t) => { filmT = t; render(t); };      // used to film previews frame by frame
+window.__film = (t) => { filmT = t; render(t); };
+window.__ready = () => ready;
+window.__debug = (i) => { const L = loaded[i]; holder.clear(); holder.add(L.wrap); cur = -2; L.wrap.position.set(0, 0, 0); L.wrap.rotation.set(0, L.c.yaw || 0, 0); L.inner.rotation.set(0, 0, 0); L.mixer.setTime(0.3);
+  holoUniforms.uFade.value = 1; camera.position.set(4, 0.6, 0); camera.lookAt(0, 0.4, 0); composer.render(); };
+window.__dir = () => loaded.map((L, i) => {
+  holder.clear(); holder.add(L.wrap); cur = i;
+  place(L, 10); L.mixer.setTime(1); scene.updateMatrixWorld(true);
+  const p0 = L.wrap.position.clone(); place(L, 10.2); const v = L.wrap.position.clone().sub(p0); scene.updateMatrixWorld(true);
+  let head = null; L.wrap.traverse((o) => { if (!head && o.isBone && /head|neck|beak|skull|jaw_upper|ik-leg1_l/i.test(o.name)) head = o; });
+  let hp;
+  if (head) hp = head.getWorldPosition(new THREE.Vector3());
+  else { // no head bone: use the far end of the bounding box along the travel direction vs the centre of mass
+    const box = new THREE.Box3().setFromObject(L.wrap, true); hp = box.getCenter(new THREE.Vector3()); }
+  const d = hp.sub(L.wrap.position); d.y = 0; v.y = 0;
+  return [L.c.name, head ? head.name : 'none', +(d.normalize().dot(v.normalize())).toFixed(2)];
+});
+window.__top = (i) => { const L = loaded[i]; holder.clear(); holder.add(L.wrap); cur = -2; L.wrap.position.set(0, 0, 0); L.wrap.rotation.set(0, 0, 0); L.inner.rotation.set(0, 0, 0); L.mixer.setTime(0.3);
+  camera.position.set(0, 4, 0.001); camera.lookAt(0, 0, 0); composer.render(); };
+window.__info = () => loaded.map((L) => [L.c.name, L.clip && L.clip.name, L.anims.join('/')]);
 
-// ---------- self-update: at the end of every full loop, check the server for a newer version of this page
-// and reload if it changed (offline or unchanged: keep playing without a blink).
+// ------------------------------------------------------------------ self-update
+// At the end of every full loop, check the server for a newer version of this page and reload if it changed.
 const BOOT = performance.now();
-let myText = null, lastCheckLoop = 0;
-fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()).then((x) => (myText = x)).catch(() => {});
-function checkForUpdate() {
-  if (myText === null) return;
-  fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).then((x) => {
+let myText = null, lastLoop = 0;
+const page = location.pathname.endsWith('/') ? location.pathname + 'index.html' : location.pathname;
+fetch(page + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()).then((x) => (myText = x)).catch(() => {});
+setInterval(() => {
+  if (!ready || myText === null) return;
+  const loopLen = S.auto ? Math.max(1, loaded.length) * CYCLE : 120;
+  const loops = Math.floor((performance.now() - BOOT) / 1000 / loopLen);
+  if (loops <= lastLoop) return;
+  lastLoop = loops;
+  fetch(page + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).then((x) => {
     if (x && x !== myText && x.includes('Holo Zoo')) location.replace(location.pathname + '?v=' + Date.now());
   }).catch(() => {});
-}
-setInterval(() => {
-  const loopLen = S.auto ? CREATURES.length * CYCLE : 120;     // one creature only: check every 2 minutes
-  const loops = Math.floor((performance.now() - BOOT) / 1000 / loopLen);
-  if (loops > lastCheckLoop) { lastCheckLoop = loops; checkForUpdate(); }
 }, 1000);
 
-// ---------- options (tap to show)
-const ui = document.getElementById('ui'), hint = document.getElementById('hint');
-let hideT = 0;
+// ------------------------------------------------------------------ options
+const ui = document.getElementById('ui'); let hideT = 0;
 function buildUI() {
   ui.innerHTML = '';
   const b = (label, on, fn) => { const e = document.createElement('button'); e.textContent = label; if (on) e.classList.add('on'); e.onclick = (ev) => { ev.stopPropagation(); fn(); save(); buildUI(); poke(); }; ui.appendChild(e); };
   b('Cycle all', S.auto, () => { S.auto = !S.auto; });
-  CREATURES.forEach(([n], i) => b(n, !S.auto && S.creature === i, () => { S.auto = false; S.creature = i; }));
-  const sep = document.createElement('span'); sep.className = 'sep'; ui.appendChild(sep);
+  loaded.forEach((L, i) => b(L.c.name, !S.auto && S.creature === i, () => { S.auto = false; S.creature = i; }));
   b('Flip ↕', S.flipV, () => { S.flipV = !S.flipV; });
   b('Mirror ↔', S.mirror, () => { S.mirror = !S.mirror; });
   b('Names', S.label, () => { S.label = !S.label; });
-  b('Full screen', false, () => { (document.documentElement.requestFullscreen || (() => {})).call(document.documentElement); });
 }
 function poke() { ui.classList.remove('hide'); clearTimeout(hideT); hideT = setTimeout(() => ui.classList.add('hide'), 4000); }
-buildUI();
-addEventListener('pointerdown', () => { hint.style.opacity = 0; if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide'); });
-setTimeout(() => (hint.style.opacity = 0), 5000);
-// keep the screen on while it plays
+addEventListener('pointerdown', () => { if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide'); });
 let lock = null;
 async function wake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', wake); wake();
 </script>
+<!-- Models: Quaternius "Ultimate Animated Animals" (stag), OpenGameArt CC0 low-poly animated animals (eagle, butterfly, whale). All CC0 public domain. -->
 </body>
 </html>
