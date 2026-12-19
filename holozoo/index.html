@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Holo Zoo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #stage { transform-origin: 50% 50%; }
+  .scan { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, rgba(0,0,0,0) 1px 3px); }
+  #ui { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+    max-width: 96vw; padding: 10px 12px; border-radius: 14px; background: rgba(4,14,18,0.82); border: 1px solid #1d4b52;
+    font: 600 13px/1 system-ui, -apple-system, Roboto, sans-serif; color: #bff7ff; transition: opacity .4s; }
+  #ui.hide { opacity: 0; pointer-events: none; }
+  #ui button { font: inherit; color: inherit; background: #0b2329; border: 1px solid #22606a; border-radius: 9px; padding: 9px 12px; }
+  #ui button.on { background: #36e6ff; color: #02141a; border-color: #36e6ff; }
+  #ui .sep { width: 1px; background: #22606a; margin: 0 2px; }
+  #hint { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); font: 600 12px system-ui, sans-serif; color: #5fdcef; opacity: .7; transition: opacity 1s; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="scan"></div>
+<div id="hint">Tap anywhere for options</div>
+<div id="ui" class="hide"></div>
+<script>
+'use strict';
+// ------------------------------------------------------------------ Holo Zoo
+// Procedurally animated wireframe creatures, drawn as a hologram (additive glow on black).
+// Everything is generated in code: no video files, works offline, loops forever.
+const cv = document.getElementById('stage'), g = cv.getContext('2d');
+const glow = document.createElement('canvas'), gg = glow.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = cv.width = Math.round(innerWidth * DPR); H = cv.height = Math.round(innerHeight * DPR);
+  glow.width = Math.max(1, W >> 2); glow.height = Math.max(1, H >> 2);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- settings
+const S = Object.assign({ flipV: false, mirror: false, auto: true, creature: 0, label: true },
+  JSON.parse(localStorage.getItem('holozoo') || '{}'));
+const save = () => localStorage.setItem('holozoo', JSON.stringify(S));
+
+// ---------- tiny 3D: x right, y up, z away from the viewer; camera pitched down a little
+const PITCH = 0.36, cp = Math.cos(PITCH), sp = Math.sin(PITCH);
+let SC = 1, CX = 0, CY = 0;
+const P = (x, y, z) => [CX + x * SC, CY - (y * cp + z * sp) * SC, z];            // screen x, y, depth
+const depthA = (z) => Math.max(0.28, Math.min(1, 0.68 - z * 0.0028));             // far = dimmer
+const V = { add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k], len: (a) => Math.hypot(a[0], a[1], a[2]),
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] };
+
+// ---------- drawing helpers (all in world space)
+let HUE = 188;
+const col = (a, l = 62, h = HUE) => `hsla(${h},100%,${l}%,${a})`;
+function line3(a, b, w = 1.6, alpha = 1, h = HUE) {
+  const p = P(...a), q = P(...b);
+  g.strokeStyle = col(alpha * depthA((a[2] + b[2]) / 2), 64, h); g.lineWidth = w * DPR;
+  g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+}
+function poly3(pts, w = 1.6, alpha = 1, close = false, h = HUE, fill = 0) {
+  if (pts.length < 2) return;
+  let z = 0; g.beginPath();
+  pts.forEach((pt, i) => { const p = P(...pt); z += pt[2]; i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); });
+  if (close) g.closePath();
+  const a = alpha * depthA(z / pts.length);
+  if (fill) { g.fillStyle = col(a * fill, 58, h); g.fill(); }
+  g.strokeStyle = col(a, 64, h); g.lineWidth = w * DPR; g.stroke();
+}
+function dot3(a, r = 2.2, alpha = 1, h = HUE) {
+  const p = P(...a); g.fillStyle = col(alpha * depthA(a[2]), 72, h);
+  g.beginPath(); g.arc(p[0], p[1], r * DPR, 0, 6.2832); g.fill();
+}
+// ellipse ring in a plane given centre, two axis vectors
+function ring3(c, u, v, n = 28, w = 1.4, alpha = 1, h = HUE, fill = 0) {
+  const pts = []; for (let i = 0; i <= n; i++) { const a = i / n * 6.2832; pts.push(V.add(c, V.add(V.mul(u, Math.cos(a)), V.mul(v, Math.sin(a))))); }
+  poly3(pts, w, alpha, true, h, fill);
+}
+// two-bone IK, knee bent away from the body and upward
+function knee(hip, foot, L, bendHint) {
+  const d = V.sub(foot, hip), dl = Math.min(V.len(d), 2 * L * 0.999);
+  const hgt = Math.sqrt(Math.max(0, L * L - (dl / 2) * (dl / 2)));
+  let side = V.norm(V.cross(d, [0, 1, 0])); let bend = V.norm(V.cross(side, d));
+  if (bend[1] < 0) bend = V.mul(bend, -1);
+  bend = V.norm(V.add(V.mul(bend, 0.8), V.mul(bendHint, 0.45)));
+  return V.add(V.add(hip, V.mul(V.norm(d), dl / 2)), V.mul(bend, hgt));
+}
+
+// ---------- the hologram pad all ground creatures stand on
+function pad(t, r = 105) {
+  for (let k = 0; k < 4; k++) {
+    const rr = r * (0.35 + k * 0.22);
+    ring3([0, 0, 0], [rr, 0, 0], [0, 0, rr], 64, k === 3 ? 1.6 : 1, k === 3 ? 0.55 : 0.22);
+  }
+  for (let i = 0; i < 24; i++) {                       // rotating tick marks
+    const a = i / 24 * 6.2832 + t * 0.15, c = Math.cos(a), s = Math.sin(a);
+    line3([c * r * 1.01, 0, s * r * 1.01], [c * r * 1.08, 0, s * r * 1.08], 1.2, 0.45);
+  }
+  const sweep = t * 0.9;                                // scanning ring
+  const rr = r * ((sweep % 1)); ring3([0, 0, 0], [rr, 0, 0], [0, 0, rr], 48, 1, 0.25 * (1 - (sweep % 1)));
+}
+
+// ------------------------------------------------------------------ creatures
+// SPIDER: walks in a circle on the pad, 8 legs with a planted-foot gait and 2-bone IK
+function spider(t) {
+  HUE = 188; pad(t);
+  const R = 34, w = 0.5, th = t * w, f = 1.6;                 // path radius, turn rate, step frequency
+  const c = [Math.cos(th) * R, 0, Math.sin(th) * R];
+  const fwd = V.norm([-Math.sin(th), 0, Math.cos(th)]), side = V.norm(V.cross([0, 1, 0], fwd));
+  const speed = R * w, stride = speed / f / 0.62;               // stance lasts 62 % of a cycle
+  const bob = Math.sin(t * f * 6.2832 * 2) * 1.2;
+  const body = V.add(c, [0, 22 + bob, 0]);
+  const B = (a, b, y = 0) => V.add(V.add(body, V.mul(fwd, a)), V.add(V.mul(side, b), [0, y, 0]));
+  const legs = [];
+  const hipA = [10, 4, -2, -8], spread = [44, 50, 48, 42], reach = [30, 12, -10, -30];
+  const phaseOff = [0, 0.5, 0.25, 0.75];
+  for (const sd of [1, -1]) for (let i = 0; i < 4; i++) {
+    const hip = B(hipA[i], sd * 6, 1);
+    let ph = (t * f + phaseOff[i] + (sd > 0 ? 0 : 0.5)) % 1;
+    let rel, lift = 0;
+    if (ph < 0.62) rel = stride * (0.5 - ph / 0.62);
+    else { const q = (ph - 0.62) / 0.38; rel = stride * (-0.5 + q); lift = Math.sin(q * Math.PI) * 9; }
+    const foot = V.add(V.add(V.add(c, V.mul(fwd, reach[i] + rel)), V.mul(side, sd * spread[i])), [0, lift, 0]);
+    const k = knee(hip, foot, 32, V.mul(side, sd));
+    legs.push([hip, k, foot, sd]);
+  }
+  // far legs first, then body, then near legs
+  const near = (L) => V.sub(L[1], [0, 0, 0])[2];
+  legs.sort((a, b) => near(b) - near(a));
+  const drawLeg = (L) => { poly3([L[0], L[1], L[2]], 1.7, 0.95); dot3(L[1], 1.6, 0.8); line3(L[2], V.add(L[2], [0, 0, 0]), 1, 1); };
+  legs.filter((L) => L[1][2] > body[2]).forEach(drawLeg);
+  // abdomen + cephalothorax as stacked rings
+  const ab = B(-20, 0, 4), ce = B(8, 0, 1);
+  for (let k = -3; k <= 3; k++) {
+    const y = k * 3.2, r = Math.sqrt(1 - (k / 4) ** 2);
+    ring3(V.add(ab, [0, y, 0]), V.mul(fwd, 19 * r), V.mul(side, 14 * r), 26, 1.2, 0.85, HUE, 0.05);
+  }
+  ring3(ab, V.mul(fwd, 19), [0, 12, 0], 26, 1.4, 0.9);
+  for (let k = -2; k <= 2; k++) { const r = Math.sqrt(1 - (k / 3) ** 2); ring3(V.add(ce, [0, k * 2.6, 0]), V.mul(fwd, 11 * r), V.mul(side, 9 * r), 22, 1.2, 0.9, HUE, 0.06); }
+  // abdomen markings
+  poly3([B(-10, 0, 13), B(-20, 4, 14), B(-30, 0, 12), B(-20, -4, 14)], 1.2, 0.9, true, 320);
+  for (const e of [-1, 1]) { dot3(B(17, e * 3, 5), 2.2, 1, 330); dot3(B(15, e * 6, 4), 1.5, 1, 330); }
+  for (const e of [-1, 1]) poly3([B(16, e * 3, 0), B(23, e * 4, -3), B(24, e * 2, -6)], 1.4, 0.9);   // fangs
+  legs.filter((L) => L[1][2] <= body[2]).forEach(drawLeg);
+  return 'ARACHNIDA · Lycosa holographica';
+}
+
+// CENTIPEDE: head wanders around the pad, body segments follow its trail, legs ripple in waves
+const centi = { trail: [], last: -1 };
+function centipede(t) {
+  HUE = 160; pad(t);
+  const headAt = (u) => [Math.cos(u * 0.55) * 50 + Math.sin(u * 1.1) * 12, 0, Math.sin(u * 0.55) * 42 + Math.cos(u * 1.5) * 9];
+  const head = headAt(t);
+  const tr = centi.trail;
+  if (!tr.length || t < centi.last || t - centi.last > 1) { tr.length = 0; for (let i = 0; i < 600; i++) tr.push(headAt(t - i * 0.02)); }
+  centi.last = t;
+  if (V.len(V.sub(head, tr[0])) > 0.6) { tr.unshift(head); if (tr.length > 600) tr.pop(); }
+  // resample along the trail every 9 units
+  const segs = []; let acc = 0; segs.push(tr[0]);
+  for (let i = 1; i < tr.length && segs.length < 22; i++) { acc += V.len(V.sub(tr[i], tr[i - 1])); if (acc >= 9) { segs.push(tr[i]); acc = 0; } }
+  const body = segs.map((p, i) => V.add(p, [0, 7 + Math.sin(t * 6 - i * 0.5) * 0.6, 0]));
+  const legsOut = [];
+  for (let i = 0; i < body.length - 1; i++) {
+    const a = body[i], b = body[i + 1];
+    const fwd = V.norm(V.sub(a, b)), side = V.norm(V.cross([0, 1, 0], fwd));
+    const w = i === 0 ? 7 : 8 - i * 0.18;
+    ring3(a, V.mul(side, w), [0, 4.2, 0], 18, 1.2, 0.85, HUE, 0.06);
+    line3(V.add(a, V.mul(side, w)), V.add(b, V.mul(side, w - 0.2)), 1, 0.6);
+    line3(V.add(a, V.mul(side, -w)), V.add(b, V.mul(side, -w + 0.2)), 1, 0.6);
+    line3(V.add(a, [0, 4.2, 0]), V.add(b, [0, 4.2, 0]), 1, 0.5);
+    if (i > 0) for (const sd of [1, -1]) {
+      const ph = t * 5 - i * 0.55 + (sd > 0 ? 0 : Math.PI);
+      const swing = Math.sin(ph) * 6, lift = Math.max(0, Math.cos(ph)) * 4;
+      const hip = V.add(a, V.mul(side, sd * w));
+      const foot = V.add(V.add(a, V.mul(side, sd * (w + 13))), V.add(V.mul(fwd, swing), [0, -7 + lift, 0]));
+      const kn = V.add(V.add(hip, V.mul(side, sd * 8)), [0, 4, 0]);
+      legsOut.push([hip, kn, foot]);
+    }
+  }
+  legsOut.forEach((L) => poly3(L, 1.2, 0.8));
+  const h0 = body[0], hf = V.norm(V.sub(body[0], body[1])), hs = V.norm(V.cross([0, 1, 0], hf));
+  for (const sd of [1, -1]) {   // antennae
+    const a1 = V.add(V.add(h0, V.mul(hf, 6)), V.mul(hs, sd * 3));
+    const a2 = V.add(V.add(a1, V.mul(hf, 14)), V.add(V.mul(hs, sd * (8 + Math.sin(t * 3 + sd) * 3)), [0, 6, 0]));
+    const a3 = V.add(V.add(a2, V.mul(hf, 10)), V.add(V.mul(hs, sd * 6), [0, Math.sin(t * 4 + sd) * 3, 0]));
+    poly3([a1, a2, a3], 1.2, 0.9, false, 50);
+    dot3(V.add(V.add(h0, V.mul(hf, 5)), V.add(V.mul(hs, sd * 4), [0, 3, 0])), 1.8, 1, 50);
+  }
+  return 'CHILOPODA · Scolopendra luminis';
+}
+
+// JELLYFISH: pulsing bell above the pad, trailing tentacles that lag behind the pulse
+function jellyfish(t) {
+  HUE = 285; pad(t, 90);
+  const pulse = Math.pow(Math.max(0, Math.sin(t * 2.2)), 2);
+  const y0 = 112 + Math.sin(t * 0.5) * 8 + pulse * 5, x0 = Math.sin(t * 0.31) * 10;
+  const R = 46 * (1 - 0.16 * pulse), Hh = 40 * (1 + 0.12 * pulse), rot = t * 0.25;
+  const C = [x0, y0, 0];
+  const meridians = 14, rim = [];
+  for (let m = 0; m < meridians; m++) {
+    const a = m / meridians * 6.2832 + rot, pts = [];
+    for (let k = 0; k <= 10; k++) {
+      const u = k / 10, r = R * Math.sin(u * Math.PI / 2) * (1 + 0.08 * Math.sin(u * 6 + t)), y = Hh * Math.cos(u * Math.PI / 2);
+      pts.push([x0 + Math.cos(a) * r, y0 + y, Math.sin(a) * r]);
+    }
+    poly3(pts, 1.2, 0.75); rim.push(pts[pts.length - 1]);
+  }
+  for (const u of [0.35, 0.65, 0.92]) { const r = R * Math.sin(u * Math.PI / 2), y = Hh * Math.cos(u * Math.PI / 2); ring3([x0, y0 + y, 0], [r, 0, 0], [0, 0, r], 30, 1.1, 0.6, HUE, u > 0.9 ? 0.08 : 0); }
+  ring3([x0, y0 - 2, 0], [R * 1.02, 0, 0], [0, 0, R * 1.02], 40, 1.8, 0.9, 320);
+  ring3([x0, y0 + Hh * 0.45, 0], [R * 0.35, 0, 0], [0, 0, R * 0.35], 20, 1.2, 0.8, 330, 0.12);   // gonads glow
+  // frilly oral arms
+  for (let k = 0; k < 4; k++) {
+    const a = k / 4 * 6.2832 + rot * 0.5, pts = [];
+    for (let i = 0; i <= 16; i++) { const d = i * 4.5; pts.push([x0 + Math.cos(a) * 8 + Math.sin(t * 1.6 - i * 0.4 + k) * (2 + i * 0.5), y0 - d, Math.sin(a) * 8 + Math.cos(t * 1.3 - i * 0.35 + k) * (2 + i * 0.4)]); }
+    poly3(pts, 1.6, 0.9, false, 320);
+  }
+  // long fine tentacles from the rim
+  rim.forEach((p, k) => {
+    const pts = [];
+    for (let i = 0; i <= 22; i++) {
+      const lag = t * 2.2 - i * 0.22;
+      const sway = Math.sin(lag + k) * (1 + i * 0.55), drag = Math.max(0, Math.sin(lag)) * i * 0.5;
+      pts.push([p[0] * (1 + i * 0.006) + sway, p[1] - i * 5.2 + drag, p[2] * (1 + i * 0.006) + Math.cos(lag * 0.8 + k) * i * 0.4]);
+    }
+    poly3(pts, 0.9, 0.55);
+  });
+  // floating plankton
+  for (let i = 0; i < 26; i++) { const s = i * 97.13, y = ((s * 7 + t * 9) % 220) - 10; dot3([Math.sin(s) * 95, y, Math.cos(s * 1.7) * 55], 1.1, 0.5 * Math.sin((y + 10) / 220 * Math.PI)); }
+  return 'SCYPHOZOA · Aurelia spectra';
+}
+
+// BUTTERFLY: flies a slow figure-eight above the pad, 4 wings hinged on the body axis
+function butterfly(t) {
+  HUE = 35; pad(t, 90);
+  const path = (u) => [Math.sin(u) * 62, 92 + Math.sin(u * 2) * 20 + Math.sin(u * 3.1) * 5, Math.sin(u * 2) * 36];
+  const u = t * 0.42, c = path(u), ahead = path(u + 0.05);
+  const fwd = V.norm(V.sub(ahead, c)), side = V.norm(V.cross([0, 1, 0], fwd)), up = V.norm(V.cross(fwd, side));
+  const flap = Math.sin(t * 9.5), open = 0.15 + 0.75 * (0.5 + 0.5 * flap);   // wing angle from horizontal
+  const c2 = V.add(c, [0, -flap * 3, 0]);
+  const B = (a, s, y) => V.add(c2, V.add(V.mul(fwd, a * 1.4), V.add(V.mul(side, s * 1.4), V.mul(up, y * 1.4))));
+  // wing outline in its own 2D frame (along body a, out from body r)
+  const fore = [[2, 0], [6, 10], [14, 26], [12, 40], [4, 48], [-6, 44], [-10, 30], [-6, 12], [-2, 0]];
+  const hind = [[-2, 0], [-4, 10], [-8, 24], [-18, 34], [-28, 32], [-30, 20], [-22, 8], [-12, 2]];
+  const wingPts = (shape, sd) => shape.map(([a, r]) => B(a, sd * r * Math.cos(open), r * Math.sin(open) * 1.0));
+  for (const sd of [1, -1]) {
+    const fw = wingPts(fore, sd), hw = wingPts(hind, sd);
+    poly3(fw, 1.6, 1, true, 35, 0.14); poly3(hw, 1.6, 1, true, 20, 0.12);
+    // veins and eye spots
+    for (const i of [2, 3, 4, 5, 6]) line3(B(0, 0, 0), fw[i], 0.9, 0.55, 45);
+    for (const i of [2, 3, 4, 5]) line3(B(-3, 0, 0), hw[i], 0.9, 0.5, 30);
+    const spot = (a, r, rad, h) => { const p = B(a, sd * r * Math.cos(open), r * Math.sin(open)); ring3(p, V.mul(fwd, rad), V.add(V.mul(side, sd * rad * Math.cos(open)), V.mul(up, rad * Math.sin(open))), 16, 1.3, 1, h, 0.25); };
+    spot(4, 34, 4, 190); spot(-20, 24, 3.4, 300); spot(8, 18, 2, 60);
+  }
+  poly3([B(10, 0, 0), B(4, 0, 1), B(-16, 0, 0.5), B(-20, 0, 0)], 3, 1, false, 40);            // body
+  for (const sd of [1, -1]) poly3([B(10, sd, 1), B(20, sd * 4, 6), B(24, sd * 7, 9)], 1, 0.9, false, 45);  // antennae
+  for (const sd of [1, -1]) dot3(B(24, sd * 7, 9), 1.6, 1, 50);
+  // a faint motion trail
+  for (let i = 1; i < 18; i++) { const p = path(u - i * 0.035); dot3(p, 1.3, 0.35 * (1 - i / 18), 40); }
+  return 'LEPIDOPTERA · Morpho phantasma';
+}
+
+const CREATURES = [['Spider', spider], ['Centipede', centipede], ['Jellyfish', jellyfish], ['Butterfly', butterfly]];
+const CYCLE = 24;                       // seconds per creature when auto-cycling
+
+// ---------- frame
+let t0 = performance.now(), filmT = null;
+function render(t) {
+  const n = CREATURES.length;
+  const idx = S.auto ? Math.floor(t / CYCLE) % n : S.creature;
+  const lt = S.auto ? t % CYCLE : t;
+  const fade = S.auto ? Math.min(1, lt / 1.2, (CYCLE - lt) / 1.2) : 1;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const m = Math.min(W, H);
+  SC = m / 225; CX = W / 2; CY = H * 0.72;
+  g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.globalAlpha = fade * (0.92 + 0.08 * Math.sin(t * 37) * Math.sin(t * 3.1));   // hologram flicker
+  const label = CREATURES[idx][1](t + idx * 13.7);
+  // bloom: shrink the frame, blur it by scaling, add it back
+  gg.globalCompositeOperation = 'source-over'; gg.clearRect(0, 0, glow.width, glow.height);
+  gg.drawImage(cv, 0, 0, glow.width, glow.height);
+  g.globalAlpha = 0.9 * fade; g.imageSmoothingEnabled = true;
+  g.filter = 'none'; g.drawImage(glow, 0, 0, W, H);
+  g.globalAlpha = 0.5 * fade; g.drawImage(glow, -W * 0.004, -H * 0.004, W * 1.008, H * 1.008);
+  // caption
+  if (S.label) {
+    g.globalAlpha = 0.75 * fade; g.font = `600 ${Math.round(m * 0.032)}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'center'; g.fillStyle = `hsla(${HUE},100%,70%,0.8)`;
+    g.fillText(label.toUpperCase(), W / 2, H * 0.93);
+  }
+  g.globalAlpha = 1;
+  cv.style.transform = `scale(${S.mirror ? -1 : 1}, ${S.flipV ? -1 : 1})`;
+}
+function loop(now) { if (filmT === null) { render(Math.max(0, (now - t0) / 1000)); requestAnimationFrame(loop); } }
+requestAnimationFrame(loop);
+window.__film = (t) => { filmT = t; render(t); };      // used to film previews frame by frame
+
+// ---------- self-update: at the end of every full loop, check the server for a newer version of this page
+// and reload if it changed (offline or unchanged: keep playing without a blink).
+const BOOT = performance.now();
+let myText = null, lastCheckLoop = 0;
+fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()).then((x) => (myText = x)).catch(() => {});
+function checkForUpdate() {
+  if (myText === null) return;
+  fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).then((x) => {
+    if (x && x !== myText && x.includes('Holo Zoo')) location.replace(location.pathname + '?v=' + Date.now());
+  }).catch(() => {});
+}
+setInterval(() => {
+  const loopLen = S.auto ? CREATURES.length * CYCLE : 120;     // one creature only: check every 2 minutes
+  const loops = Math.floor((performance.now() - BOOT) / 1000 / loopLen);
+  if (loops > lastCheckLoop) { lastCheckLoop = loops; checkForUpdate(); }
+}, 1000);
+
+// ---------- options (tap to show)
+const ui = document.getElementById('ui'), hint = document.getElementById('hint');
+let hideT = 0;
+function buildUI() {
+  ui.innerHTML = '';
+  const b = (label, on, fn) => { const e = document.createElement('button'); e.textContent = label; if (on) e.classList.add('on'); e.onclick = (ev) => { ev.stopPropagation(); fn(); save(); buildUI(); poke(); }; ui.appendChild(e); };
+  b('Cycle all', S.auto, () => { S.auto = !S.auto; });
+  CREATURES.forEach(([n], i) => b(n, !S.auto && S.creature === i, () => { S.auto = false; S.creature = i; }));
+  const sep = document.createElement('span'); sep.className = 'sep'; ui.appendChild(sep);
+  b('Flip ↕', S.flipV, () => { S.flipV = !S.flipV; });
+  b('Mirror ↔', S.mirror, () => { S.mirror = !S.mirror; });
+  b('Names', S.label, () => { S.label = !S.label; });
+  b('Full screen', false, () => { (document.documentElement.requestFullscreen || (() => {})).call(document.documentElement); });
+}
+function poke() { ui.classList.remove('hide'); clearTimeout(hideT); hideT = setTimeout(() => ui.classList.add('hide'), 4000); }
+buildUI();
+addEventListener('pointerdown', () => { hint.style.opacity = 0; if (ui.classList.contains('hide')) poke(); else ui.classList.add('hide'); });
+setTimeout(() => (hint.style.opacity = 0), 5000);
+// keep the screen on while it plays
+let lock = null;
+async function wake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', wake); wake();
+</script>
+</body>
+</html>
