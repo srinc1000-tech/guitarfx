@@ -641,3 +641,9 @@ body[data-theme="bismuth"] .pedal.pitch.on .notescreen.live .nnote { color: #f3d
 .fpbox .row { justify-content: center; gap: 10px; }
 body[data-theme="bismuth"] .fpbox { border-color: #c792ff; box-shadow: 0 0 30px rgba(199,146,255,0.25); }
 body[data-theme="bismuth"] .fphint, body[data-theme="bismuth"] .frow.set .fkey, body[data-theme="bismuth"] #footStatus.ok { color: #f3d08c; }
+.footchoose { display: flex; flex-direction: column; gap: 5px; margin: 4px 0 8px; }
+.footchoose:empty { display: none; }
+.fdev { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; }
+.fdev b { color: var(--fluid); font-weight: 700; }
+.fdev span { font-size: 11px; color: var(--dim); }
+body[data-theme="bismuth"] .fdev b { color: #f3d08c; }

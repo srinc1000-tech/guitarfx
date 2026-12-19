@@ -131,6 +131,7 @@ class MainActivity : Activity() {
         // ---- foot controller (USB / Bluetooth MIDI)
         @JavascriptInterface fun footStatus(): String = foot.statusJson()
         @JavascriptInterface fun footConnect() { runOnUiThread { foot.connect() } }
+        @JavascriptInterface fun footConnectTo(address: String) { runOnUiThread { foot.connectTo(address) } }
 
         /** "ok", "permission" (asked; page gets onNativePermission), or "error" */
         @JavascriptInterface fun start(): String {

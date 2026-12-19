@@ -574,11 +574,20 @@ const FOOT_STATUS_TEXT = {
   notfound: 'No Bluetooth MIDI pedal found. Switch it on, make sure no other phone or app is connected to it, and try again.',
   btoff: 'Bluetooth is off. Turn it on and try again.', nobt: 'This phone has no Bluetooth.',
   noperm: 'Loboto-Tone needs the Nearby devices permission to find Bluetooth pedals.', scanfail: 'Bluetooth search failed. Try again.',
+  choose: 'Which one is your pedal? Tap it:',
+  connectfail: 'That device would not connect as a MIDI pedal. If it is your pedal, check it is set to a MIDI mode (not keyboard mode), or remove it in Android Bluetooth settings and try again.',
 };
 window.onFootStatus = (st) => {
   footStatus = typeof st === 'string' ? JSON.parse(st) : st;
   const s = footStatus.status, t = s === 'connected' ? `Connected: ${footStatus.name || 'MIDI pedal'}` : FOOT_STATUS_TEXT[s] || s;
   $('footStatus').textContent = t; $('footStatus').classList.toggle('ok', s === 'connected');
+  const ch = $('footChoose'); ch.innerHTML = '';
+  if (s === 'choose') for (const d of footStatus.devices || []) {
+    const b = el('button', 'fdev', `<b></b><span>${d.m ? 'Bluetooth MIDI' : d.b ? 'paired with this phone' : 'nearby'}</span>`);
+    b.firstChild.textContent = d.n;
+    b.addEventListener('click', () => { ch.innerHTML = ''; NativeAudio.footConnectTo(d.a); });
+    ch.appendChild(b);
+  }
   if (s === 'connected' && !Object.keys(footMap).length) toast('Foot controller connected. Set it up in Settings › Foot controller', 4000);
 };
 window.onFootMidi = (st, d1, d2) => {

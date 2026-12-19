@@ -3,6 +3,7 @@ package com.brainjar.fx
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
@@ -20,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -32,7 +34,9 @@ import java.util.UUID
 class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
     companion object {
         val MIDI_SERVICE: UUID = UUID.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700")
-        const val SCAN_MS = 12000L
+        const val SCAN_MS = 8000L
+        // names cheap BLE-MIDI pedals use when they don't advertise the MIDI service
+        val LIKELY = Regex("chocolate|m-?vave|midi|foot|pedal|cube|airstep|blueboard|widi", RegexOption.IGNORE_CASE)
         const val PERM_REQUEST = 2
     }
 
@@ -47,10 +51,12 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
     private var scanner: BluetoothLeScanner? = null
     private var started = false
 
-    fun statusJson(): String = JSONObject().put("status", status).put("name", name).toString()
+    private var choices = JSONArray()
+    fun statusJson(): String = JSONObject().put("status", status).put("name", name).put("devices", choices).toString()
 
     private fun setStatus(s: String) {
         status = s
+        if (s != "choose") choices = JSONArray()
         val j = JSONObject.quote(statusJson())
         js("window.onFootStatus && window.onFootStatus($j)")
     }
@@ -143,6 +149,9 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
 
     fun onPermissionResult(granted: Boolean) { if (granted) scan() else setStatus("noperm") }
 
+    private class Found(val address: String, var name: String, var midi: Boolean, val bonded: Boolean)
+    private val found = LinkedHashMap<String, Found>()
+
     @SuppressLint("MissingPermission")
     private fun scan() {
         val adapter = (act.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -150,24 +159,53 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         if (!adapter.isEnabled) { setStatus("btoff"); return }
         val sc = adapter.bluetoothLeScanner ?: run { setStatus("btoff"); return }
         stopScan()
+        found.clear()
+        // pedals already paired in Android's Bluetooth settings stop advertising once connected
+        try {
+            for (d in adapter.bondedDevices) {
+                val n = d.name ?: continue
+                if (d.type == BluetoothDevice.DEVICE_TYPE_CLASSIC) continue
+                found[d.address] = Found(d.address, n, false, true)
+            }
+        } catch (e: Exception) {}
         scanner = sc; scanning = true
         setStatus("scanning")
-        val filters = listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(MIDI_SERVICE)).build())
+        // no filter: some pedals (e.g. M-VAVE Chocolate) don't put the MIDI service in their advertisement
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        try { sc.startScan(filters, settings, scanCb) } catch (e: Exception) { scanning = false; setStatus("scanfail"); return }
-        handler.postDelayed({
-            if (scanning) { stopScan(); if (status == "scanning") setStatus(if (open.isEmpty()) "notfound" else "connected") }
-        }, SCAN_MS)
+        try { sc.startScan(null, settings, scanCb) } catch (e: Exception) { scanning = false; setStatus("scanfail"); return }
+        handler.postDelayed({ if (scanning) { stopScan(); decide() } }, SCAN_MS)
     }
 
     private val scanCb = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (!scanning) return
-            stopScan()
-            connectBt(result.device.address)
+            val rec = result.scanRecord
+            val midi = rec?.serviceUuids?.any { it.uuid == MIDI_SERVICE } == true
+            val n = rec?.deviceName ?: try { result.device.name } catch (e: Exception) { null }
+            if (n == null && !midi) return
+            val f = found.getOrPut(result.device.address) { Found(result.device.address, n ?: "MIDI device", midi, false) }
+            if (n != null) f.name = n
+            if (midi) { f.midi = true; stopScan(); connectBt(result.device.address) } // a standard BLE-MIDI pedal: connect now
         }
         override fun onScanFailed(errorCode: Int) { scanning = false; setStatus("scanfail") }
     }
+
+    /** After the scan: connect to the one obvious pedal, or let the user pick from the list. */
+    private fun decide() {
+        if (status != "scanning") return
+        val likely = found.values.filter { it.midi || LIKELY.containsMatchIn(it.name) }
+        if (likely.size == 1) { connectBt(likely[0].address); return }
+        val list = (if (likely.isNotEmpty()) likely else found.values.toList()).take(12)
+        if (list.isEmpty()) { setStatus(if (open.isEmpty()) "notfound" else "connected"); return }
+        choices = JSONArray().apply {
+            for (f in list) put(JSONObject().put("a", f.address).put("n", f.name).put("m", f.midi).put("b", f.bonded))
+        }
+        setStatus("choose")
+    }
+
+    /** The user picked a device from the list. */
+    fun connectTo(address: String) { stopScan(); connectBt(address) }
 
     @SuppressLint("MissingPermission")
     private fun stopScan() {
@@ -185,7 +223,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         setStatus("connecting")
         m.openBluetoothDevice(dev, { md ->
             if (md != null) { prefs.edit().putString("bt", address).apply(); attach(md) }
-            else setStatus(if (open.isEmpty()) "notfound" else "connected")
+            else setStatus(if (open.isEmpty()) "connectfail" else "connected")
         }, handler)
     }
 }
