@@ -228,6 +228,8 @@ const DEFAULTS = {
   stVol0: 0.8, stVol1: 0.8, stVol2: 0.8, stVol3: 0.8, stVol4: 0.8, stVol5: 0.8, stVol6: 0.8, stVol7: 0.8,
   stMute: 0, stSolo: 0, stArm: 0, stLoop: 0, stLat: 0, songBars: 16,
   drOn: 1, drVol: 0.7, swing: 0, swingMode: 0, drAud: 0,
+  // keyboards
+  kbSound: 0, kbVol: 0.8, recSrc: 0,
 };
 
 // Amp voicings: pre-gain range (dB), stage biases, second-stage gain (dB)
@@ -534,6 +536,120 @@ class Studio {
   }
 }
 
+// ---------------------------------------------------------------- Keyboard synth (6 sounds, 10 voices)
+// C++: synth.hpp mirrors this class line for line.
+const KB_VOICES = 10, KB_SOUNDS = ['Piano', 'Organ', 'Electric piano', 'Synth', 'Bass', 'Strings'];
+const KB_GAIN = [0.19, 0.1, 0.2, 0.12, 0.26, 0.09];
+const ORG_R = [0.5, 1, 1.5, 2, 3, 4], ORG_A = [0.55, 1, 0.45, 0.5, 0.3, 0.2];
+function blepSaw(ph, dt) {
+  let y = 2 * ph - 1;
+  if (ph < dt) { const t = ph / dt; y -= t + t - t * t - 1; }
+  else if (ph > 1 - dt) { const t = (ph - 1) / dt; y -= t * t + t + t + 1; }
+  return y;
+}
+class Synth {
+  constructor(fs) {
+    this.fs = fs; this.sound = 0; this.age = 0; this.lfo = 0;
+    this.v = [];
+    for (let i = 0; i < KB_VOICES; i++) this.v.push({ on: false, note: 0, f: 0, vel: 0, stage: 0, env: 0, age: 0, ph: [0, 0, 0, 0, 0, 0], pe: [0, 0, 0], pd: [0, 0, 0], ic1: 0, ic2: 0, ex: 0 });
+    this.setSound(0);
+  }
+  setSound(s) {
+    s = clamp(s | 0, 0, KB_SOUNDS.length - 1);
+    if (s === this.sound && this.atkInc) return;
+    this.sound = s;
+    for (const v of this.v) v.on = false;
+    const fs = this.fs, d = (t) => Math.exp(-1 / (t * fs));
+    const A = [0.002, 0.005, 0.002, 0.008, 0.003, 0.35][s], S = [1, 1, 1, 0.75, 0.55, 1][s];
+    const D = [1, 1, 1, 0.4, 0.6, 1][s], R = [0.12, 0.04, 0.15, 0.3, 0.07, 0.5][s];
+    this.atkInc = 1 / (A * fs); this.sus = S; this.decC = d(D); this.relC = d(R);
+  }
+  note(n, vel) {
+    if (vel > 0) this.noteOn(n, vel / 127); else this.noteOff(n);
+  }
+  noteOn(n, vel) {
+    let v = this.v.find((x) => x.on && x.note === n);
+    if (!v) v = this.v.find((x) => !x.on);
+    if (!v) { v = this.v[0]; for (const x of this.v) if (x.age < v.age) v = x; }
+    const fresh = !v.on || v.note !== n;
+    const f = 440 * Math.pow(2, (n - 69) / 12), fs = this.fs, d = (t) => Math.exp(-1 / (t * fs));
+    v.on = true; v.note = n; v.f = f; v.vel = vel; v.stage = 1; v.age = ++this.age;
+    if (fresh) { v.env = 0; v.ph = [0, 0, 0, 0, 0, 0]; v.ic1 = 0; v.ic2 = 0; }
+    const s = this.sound, low = Math.pow(261.6 / f, 0.5);
+    if (s === 0) { const tau = clamp(2.6 * low, 0.35, 7); v.pd = [d(tau), d(tau / 2.2), d(tau / 4)]; v.pe = [1, 1, 1]; }
+    else if (s === 1) { v.pd = [d(0.25), 0, 0]; v.pe = [1, 0, 0]; }
+    else if (s === 2) { v.pd = [d(0.5), d(0.06), d(clamp(2.2 * Math.pow(261.6 / f, 0.4), 0.4, 5))]; v.pe = [1, 1, 1]; }
+    else if (s === 3) { v.pd = [d(0.4), 0, 0]; v.pe = [1, 0, 0]; }
+    else if (s === 4) { v.pd = [d(0.15), 0, 0]; v.pe = [1, 0, 0]; }
+    else { v.pd = [0, 0, 0]; v.pe = [0, 0, 0]; }
+  }
+  noteOff(n) { for (const v of this.v) if (v.on && v.note === n && v.stage < 3) v.stage = 3; }
+  allOff() { for (const v of this.v) if (v.on) v.stage = 3; }
+  svf(v, x, fc, q) {
+    const g = Math.tan(Math.PI * Math.min(fc, this.fs * 0.42) / this.fs), k = 1 / q;
+    const a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    const v3 = x - v.ic2, v1 = a1 * v.ic1 + a2 * v3, v2 = v.ic2 + a2 * v.ic1 + a3 * v3;
+    v.ic1 = 2 * v1 - v.ic1; v.ic2 = 2 * v2 - v.ic2;
+    return v2;
+  }
+  process() {
+    const fs = this.fs, s = this.sound;
+    this.lfo += 5.8 / fs; if (this.lfo >= 1) this.lfo -= 1;
+    const lfoS = Math.sin(TWO_PI * this.lfo);
+    let out = 0;
+    for (let i = 0; i < KB_VOICES; i++) {
+      const v = this.v[i];
+      if (!v.on) continue;
+      if (v.stage === 1) { v.env += this.atkInc; if (v.env >= 1) { v.env = 1; v.stage = 2; } }
+      else if (v.stage === 2) v.env = this.sus + (v.env - this.sus) * this.decC;
+      else { v.env *= this.relC; if (v.env < 1e-4) { v.on = false; continue; } }
+      const f = v.f, ph = v.ph, pe = v.pe;
+      let y = 0;
+      if (s === 0) {          // piano: slightly stretched partials, the high ones die first
+        for (let k = 0; k < 6; k++) {
+          const n = k + 1;
+          ph[k] += f * n * Math.sqrt(1 + 0.0004 * n * n) / fs; if (ph[k] >= 1) ph[k] -= 1;
+          const a = (k === 0 ? 1 : (0.35 + 0.65 * v.vel) / Math.pow(n, 1.4)) * pe[k < 2 ? 0 : k < 4 ? 1 : 2];
+          y += Math.sin(TWO_PI * ph[k]) * a;
+        }
+        pe[0] *= v.pd[0]; pe[1] *= v.pd[1]; pe[2] *= v.pd[2];
+        y *= 0.5 + 0.5 * v.vel;
+      } else if (s === 1) {   // organ: drawbars + percussion + tremolo
+        for (let k = 0; k < 6; k++) { ph[k] += f * ORG_R[k] / fs; if (ph[k] >= 1) ph[k] -= 1; y += Math.sin(TWO_PI * ph[k]) * (ORG_A[k] + (k === 4 ? 0.6 * pe[0] : 0)); }
+        pe[0] *= v.pd[0];
+        y *= 1 + 0.12 * lfoS;
+      } else if (s === 2) {   // electric piano: FM with a bell-like tine
+        ph[0] += f / fs; if (ph[0] >= 1) ph[0] -= 1;
+        const idx = (0.4 + 2.2 * v.vel) * pe[0];
+        y = Math.sin(TWO_PI * ph[0] + idx * Math.sin(TWO_PI * ph[0]));
+        if (f * 14 < fs * 0.4) { ph[1] += f * 14 / fs; if (ph[1] >= 1) ph[1] -= 1; y += 0.12 * v.vel * pe[1] * Math.sin(TWO_PI * ph[1]); }
+        y *= pe[2] * (0.4 + 0.6 * v.vel);
+        pe[0] *= v.pd[0]; pe[1] *= v.pd[1]; pe[2] *= v.pd[2];
+      } else if (s === 3) {   // synth: two detuned saws through a filter sweep
+        const f1 = f * 1.004, f2 = f * 0.996;
+        ph[0] += f1 / fs; if (ph[0] >= 1) ph[0] -= 1; ph[1] += f2 / fs; if (ph[1] >= 1) ph[1] -= 1;
+        const x = blepSaw(ph[0], f1 / fs) + blepSaw(ph[1], f2 / fs);
+        y = this.svf(v, x, 200 + f * (1.5 + 10 * v.vel * (0.25 + 0.75 * pe[0])), 1.6);
+        pe[0] *= v.pd[0];
+      } else if (s === 4) {   // bass: saw + sub square, plucky filter
+        ph[0] += f / fs; if (ph[0] >= 1) ph[0] -= 1; ph[1] += f * 0.5 / fs; if (ph[1] >= 1) ph[1] -= 1;
+        let p2 = ph[1] + 0.5; if (p2 >= 1) p2 -= 1;
+        const sq = blepSaw(ph[1], f * 0.5 / fs) - blepSaw(p2, f * 0.5 / fs);
+        y = this.svf(v, blepSaw(ph[0], f / fs) + 0.5 * sq, 60 + f * (1 + 7 * v.vel * pe[0]), 1.2);
+        pe[0] *= v.pd[0];
+      } else {                // strings: three detuned saws, slow attack, vibrato
+        const vib = 1 + 0.003 * lfoS;
+        const fr = [f * 0.994 * vib, f * vib, f * 1.006 * vib];
+        let x = 0;
+        for (let k = 0; k < 3; k++) { ph[k] += fr[k] / fs; if (ph[k] >= 1) ph[k] -= 1; x += blepSaw(ph[k], fr[k] / fs); }
+        y = this.svf(v, x, Math.min(f * 5 + 300, 7000), 0.8);
+      }
+      out += y * v.env;
+    }
+    return out * KB_GAIN[s];
+  }
+}
+
 // ---------------------------------------------------------------- Engine core (no Web Audio dependency)
 class GuitarEngineCore {
   constructor(fs, post = () => {}) {
@@ -593,6 +709,7 @@ class GuitarEngineCore {
 
     // studio
     this.st = new Studio(fs);
+    this.kb = new Synth(fs); this.sKb = 0.8;
 
     // recorder
     this.recOn = false; this.recChunk = new Float32Array(4096); this.recFill = 0;
@@ -671,6 +788,7 @@ class GuitarEngineCore {
 
     this.tMaster = dbToLin(p.master);
     this.beatLen = fs * beatSec;
+    if (this.kb) this.kb.setSound(p.kbSound);
     if (this.st) this.st.update(p, this.beatLen, clamp(p.beatsPerBar | 0, 1, 12));
   }
 
@@ -683,6 +801,7 @@ class GuitarEngineCore {
       case 'exportLoop': this.exportLoop(); break;
       case 'metroReset': this.mSample = 0; this.mLastBeat = -1; break;
       case 'studio': this.studioMsg(msg); break;
+      case 'kb': if (msg.all) this.kb.allOff(); else this.kb.note(msg.note | 0, msg.vel | 0); break;
     }
   }
 
@@ -923,7 +1042,9 @@ class GuitarEngineCore {
 
       // --- studio (tracks + drums)
       const stPos = this.st.pos, stOn = this.st.state !== 0;
-      y += this.st.tick(x);
+      this.sKb += (p.kbVol - this.sKb) * sm;
+      const kb = this.kb.process() * this.sKb;
+      y += this.st.tick(p.recSrc ? kb : x) + kb;
 
       // --- recorder tap (no click)
       if (this.recOn) {

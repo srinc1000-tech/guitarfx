@@ -227,6 +227,9 @@ class MainActivity : Activity() {
             return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
         }
         // ---- studio (multitrack + drums)
+        /** keyboard synth: velocity 0 = key released */
+        @JavascriptInterface fun kbNote(note: Int, vel: Int) = NativeEngine.command(0x10000 + (note and 127) * 128 + (vel and 127))
+        @JavascriptInterface fun kbAllOff() = NativeEngine.command(0x20000)
         @JavascriptInterface fun studio(cmd: String, arg: Int): Boolean {
             val c = when (cmd) { "play" -> 1; "stop" -> 2; "rec" -> 3; "seek" -> 4; "clear" -> 5; "undo" -> 6; else -> 0 }
             return c != 0 && NativeEngine.studioCmd(c, arg)

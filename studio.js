@@ -178,12 +178,23 @@ const root = H(`<div class="studio" id="studio" hidden>
     <button id="stLoopBtn" class="sttog">Loop</button>
     <button id="stClickBtn" class="sttog">Click</button>
     <button id="stUndo" class="sttog" disabled>Undo</button>
+    <button id="stKeysBtn" class="sttog">🎹 Keys</button>
     <button id="stMore" class="tb icon" aria-label="Song menu"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="5" cy="12" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><circle cx="19" cy="12" r="2.2" fill="currentColor"/></svg></button>
   </div>
   <div class="stbody">
     <div class="stheads" id="stHeads"></div>
     <div class="stscroll" id="stScroll"><div class="stspacer" id="stSpacer"></div><canvas id="stCanvas"></canvas></div>
     <div class="stcount" id="stCount" hidden></div>
+  </div>
+  <div class="stkeys" id="stKeys" hidden>
+    <div class="kbbar">
+      <div class="kbsounds" id="kbSounds"></div>
+      <button id="kbOctDn" aria-label="Octave down">◀</button><span id="kbOct" class="small">C3</span><button id="kbOctUp" aria-label="Octave up">▶</button>
+      <label class="small dim">Vol <input type="range" id="kbVol" min="0" max="1.5" step="0.05"></label>
+      <span class="small dim" id="kbSrc">Records the keys</span>
+      <button id="kbClose" class="tb">✕</button>
+    </div>
+    <div class="kbkeys" id="kbKeys"></div>
   </div>
   <div class="stsheet" id="drumEd" hidden>
     <div class="dehead">
@@ -399,6 +410,7 @@ function rec() {
   if (S.arm >= allowedTracks()) { needPro('Recording on all 8 tracks is part of Pro'); return; }
   if (auditioning) stopAudition();
   if (state.st === 0) uiRecStart = state.pos;
+  if (kbOpen && /^Track \d$/.test(S.tracks[S.arm].name)) { S.tracks[S.arm].name = KB_SOUNDS[params.kbSound | 0] || 'Keys'; renderHeads(); }
   BE.cmd('rec', S.arm);
   markActive();
 }
@@ -627,6 +639,7 @@ async function openStudio() {
 }
 function close() {
   if (auditioning) stopAudition();
+  if (kbOpen) closeKeys();
   if (state.st !== 0) BE.cmd('stop');
   q('drumEd').hidden = true; q('stMenu').hidden = true;
   open = false; root.hidden = true;
@@ -634,8 +647,104 @@ function close() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && open) saveSong(); });
 
+// ------------------------------------------------------------------ keyboards
+const KB_SOUNDS = ['Piano', 'Organ', 'E-piano', 'Synth', 'Bass', 'Strings'], KB_FREE = 1;
+let kbOpen = false, kbOct = store.get('gfx.kbOct', 4);
+const held = new Map();   // pointerId -> note
+function kbSend(note, vel) {
+  if (!ctx) return;
+  if (NATIVE && NativeAudio.kbNote) NativeAudio.kbNote(note, vel); else send({ type: 'kb', note, vel });
+}
+function kbAllOff() { held.clear(); document.querySelectorAll('.kbk.down').forEach((k) => k.classList.remove('down')); if (!ctx) return; if (NATIVE && NativeAudio.kbAllOff) NativeAudio.kbAllOff(); else send({ type: 'kb', all: true }); }
+function noteName(n) { return ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][n % 12] + (Math.floor(n / 12) - 1); }
+function buildKeys() {
+  const box = q('kbKeys'); box.innerHTML = '';
+  const whites = [0, 2, 4, 5, 7, 9, 11], base = kbOct * 12 + 12;   // kbOct 4 -> C4 (60)? kbOct 3 -> C3
+  const nW = 15;   // two octaves + top C
+  for (let i = 0; i < nW; i++) {
+    const n = base - 12 + Math.floor(i / 7) * 12 + whites[i % 7];
+    const k = el('div', 'kbk white'); k.dataset.n = n; k.style.left = (i / nW * 100) + '%'; k.style.width = (100 / nW) + '%';
+    if (n % 12 === 0) k.appendChild(el('span', '', noteName(n)));
+    box.appendChild(k);
+    if ([0, 1, 3, 4, 5].includes(i % 7) && i < nW - 1) {
+      const b = el('div', 'kbk black'); b.dataset.n = n + 1; b.style.left = ((i + 0.68) / nW * 100) + '%'; b.style.width = (0.64 / nW * 100) + '%';
+      box.appendChild(b);
+    }
+  }
+  q('kbOct').textContent = noteName(base - 12) + '–' + noteName(base + 12);
+}
+function keyAt(x, y) { const e = document.elementFromPoint(x, y); return e && e.classList && e.classList.contains('kbk') ? e : e && e.parentElement && e.parentElement.classList.contains('kbk') ? e.parentElement : null; }
+function velFrom(k, y) { const r = k.getBoundingClientRect(); return Math.max(30, Math.min(127, Math.round(50 + 77 * (y - r.top) / r.height))); }
+function press(pid, k, y) {
+  const n = +k.dataset.n; held.set(pid, n); k.classList.add('down'); kbSend(n, velFrom(k, y)); markActive();
+}
+function release(pid) {
+  const n = held.get(pid); if (n == null) return; held.delete(pid);
+  if (![...held.values()].includes(n)) { kbSend(n, 0); const k = q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.remove('down'); }
+}
+const kbBox = q('kbKeys');
+kbBox.addEventListener('pointerdown', (e) => { e.preventDefault(); const k = keyAt(e.clientX, e.clientY); if (!k) return; kbBox.setPointerCapture(e.pointerId); press(e.pointerId, k, e.clientY); });
+kbBox.addEventListener('pointermove', (e) => {
+  if (!held.has(e.pointerId)) return;
+  const k = keyAt(e.clientX, e.clientY); if (!k || +k.dataset.n === held.get(e.pointerId)) return;
+  release(e.pointerId); press(e.pointerId, k, e.clientY);   // slide across the keys
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) kbBox.addEventListener(ev, (e) => release(e.pointerId));
+kbBox.addEventListener('contextmenu', (e) => e.preventDefault());
+function renderKbSounds() {
+  const box = q('kbSounds'); box.innerHTML = '';
+  KB_SOUNDS.forEach((name, i) => {
+    const locked = i >= KB_FREE && !proOk();
+    const b = el('button', 'chip' + ((params.kbSound | 0) === i ? ' sel' : ''), (locked ? '🔒 ' : '') + name);
+    b.addEventListener('click', () => {
+      if (locked) { needPro('All the keyboard sounds are part of Pro — the piano is free'); return; }
+      kbAllOff(); setParam('kbSound', i); renderKbSounds();
+    });
+    box.appendChild(b);
+  });
+}
+function openKeys() {
+  if (!open) return;
+  kbOpen = true; q('stKeys').hidden = false; q('stKeysBtn').classList.add('on');
+  if ((params.kbSound | 0) >= KB_FREE && !proOk()) setParam('kbSound', 0);
+  setParam('recSrc', 1); q('kbVol').value = params.kbVol;
+  renderKbSounds(); buildKeys();
+  root.classList.add('keys');
+}
+function closeKeys() {
+  kbOpen = false; kbAllOff(); q('stKeys').hidden = true; q('stKeysBtn').classList.remove('on');
+  setParam('recSrc', 0); root.classList.remove('keys');
+}
+q('stKeysBtn').addEventListener('click', () => (kbOpen ? closeKeys() : openKeys()));
+q('kbClose').addEventListener('click', closeKeys);
+q('kbOctDn').addEventListener('click', () => { kbAllOff(); kbOct = Math.max(1, kbOct - 1); store.set('gfx.kbOct', kbOct); buildKeys(); });
+q('kbOctUp').addEventListener('click', () => { kbAllOff(); kbOct = Math.min(7, kbOct + 1); store.set('gfx.kbOct', kbOct); buildKeys(); });
+q('kbVol').addEventListener('input', (e) => setParam('kbVol', +e.target.value));
+// computer keyboard (web): A W S E D F T G Y H U J K = one octave from C
+const QWERTY = 'awsedftgyhujkolp;';
+const qDown = new Set();
+document.addEventListener('keydown', (e) => {
+  if (!kbOpen || e.repeat || e.ctrlKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
+  const i = QWERTY.indexOf(e.key.toLowerCase()); if (i < 0) return;
+  const n = kbOct * 12 + i; qDown.add(e.key.toLowerCase()); kbSend(n, 100);
+  const k = q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.add('down');
+});
+document.addEventListener('keyup', (e) => {
+  const key = e.key.toLowerCase(); if (!qDown.has(key)) return; qDown.delete(key);
+  const n = kbOct * 12 + QWERTY.indexOf(key); kbSend(n, 0);
+  const k = q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.remove('down');
+});
+// MIDI keyboards: notes that aren't programmed as footswitches play the synth
+function midiNote(n, vel) {
+  if ((params.kbSound | 0) >= KB_FREE && !proOk()) setParam('kbSound', 0);
+  if (open && !kbOpen && vel > 0) openKeys();
+  kbSend(n, vel); markActive();
+  const k = kbOpen && q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.toggle('down', vel > 0);
+}
+
 window.StudioUI = {
   open: openStudio, close, onMeter, onMsg, get isOpen() { return open; },
+  midiNote, get keysOpen() { return kbOpen; },
   foot(action) { if (!open) openStudio(); if (action === 'rec') rec(); else play(); },
   _S: S, _state: state, _peaks: peaks, BEATS, buildPatterns,
 };

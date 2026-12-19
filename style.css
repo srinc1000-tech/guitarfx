@@ -732,3 +732,17 @@ body[data-theme="bismuth"] .fstitle, body[data-theme="bismuth"] .probtn2 { color
 .stsongs li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stsongs li.cur span { color: var(--accent); font-weight: 600; }
 .stsongs .danger { color: #ff8a9b; }
+/* studio keyboard */
+.stkeys { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; z-index: 3; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5); }
+.stkeys[hidden] { display: none; }
+.kbbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; flex: none; overflow-x: auto; scrollbar-width: none; }
+.kbbar button { padding: 4px 9px; flex: none; }
+.kbsounds { display: flex; gap: 4px; }
+.kbbar input[type=range] { width: 80px; vertical-align: middle; }
+.kbkeys { flex: 1; position: relative; margin: 0 4px 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.kbk { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 6px 6px; }
+.kbk.white { height: 100%; background: linear-gradient(#e9eef0, #fff); border: 1px solid #222; z-index: 1; }
+.kbk.white span { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-size: 10px; color: #667; pointer-events: none; }
+.kbk.black { height: 60%; background: linear-gradient(#333, #0b0b0b); border: 1px solid #000; z-index: 2; }
+.kbk.white.down { background: linear-gradient(#bff6ea, var(--fluid)); }
+.kbk.black.down { background: linear-gradient(#1f6f62, var(--fluid)); }

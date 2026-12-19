@@ -618,7 +618,11 @@ window.onFootMidi = (st, d1, d2) => {
   const t = st & 0xf0, ch = (st & 15) + 1;
   if (t === 0xb0) footIn({ key: `cc:${ch}:${d1}`, kind: 'cc', val: d2 });
   else if (t === 0xc0) footIn({ key: `pc:${ch}:${d1}`, kind: 'pc' });
-  else if (t === 0x90 && d2 > 0) footIn({ key: `note:${ch}:${d1}`, kind: 'note' });
+  else if (t === 0x90 || t === 0x80) {
+    const key = `note:${ch}:${d1}`, on = t === 0x90 && d2 > 0;
+    if (footLearnState || footMap[key]) { if (on) footIn({ key, kind: 'note' }); }   // a programmed footswitch
+    else if (window.StudioUI) StudioUI.midiNote(d1, on ? d2 : 0);                    // a MIDI keyboard plays the synth
+  }
 };
 async function footConnect() {
   if (NATIVE && NativeAudio.footConnect) { NativeAudio.footConnect(); return; }

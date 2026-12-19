@@ -226,7 +226,8 @@ struct Reverb {
   X(bpm, 100) X(beatsPerBar, 4) X(metroOn, 0) X(metroVol, 0.5) X(loopSync, 1) X(loopLevel, 1) \
   X(stVol0, 0.8) X(stVol1, 0.8) X(stVol2, 0.8) X(stVol3, 0.8) X(stVol4, 0.8) X(stVol5, 0.8) X(stVol6, 0.8) X(stVol7, 0.8) \
   X(stMute, 0) X(stSolo, 0) X(stArm, 0) X(stLoop, 0) X(stLat, 0) X(songBars, 16) \
-  X(drOn, 1) X(drVol, 0.7) X(swing, 0) X(swingMode, 0) X(drAud, 0)
+  X(drOn, 1) X(drVol, 0.7) X(swing, 0) X(swingMode, 0) X(drAud, 0) \
+  X(kbSound, 0) X(kbVol, 0.8) X(recSrc, 0)
 
 enum Param : int {
 #define X(name, def) P_##name,
@@ -283,6 +284,7 @@ struct SpscRing {
 
 }  // namespace gfx
 #include "studio.hpp"
+#include "synth.hpp"
 namespace gfx {
 
 struct Meters {
@@ -298,7 +300,7 @@ class Engine {
   static constexpr double MAX_LOOP_SEC = 45.0;
 
   explicit Engine(double fs)
-      : st(fs), fs(fs), pc(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
+      : st(fs), kb(fs), fs(fs), pc(fs), flLine((int)std::ceil(0.012 * fs)), chLine((int)std::ceil(0.03 * fs)), dlLine((int)std::ceil(2.1 * fs)), rev(fs) {
     for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
     smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
     gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
@@ -495,7 +497,9 @@ class Engine {
 
       // studio (tracks + drums)
       const int64_t stPos = this->st.posNow(); const bool stOn = this->st.stateNow() != 0;
-      y += this->st.tick(x);
+      sKb += (p[P_kbVol] - sKb) * sm;
+      const double kbOut = kb.process() * sKb;
+      y += this->st.tick(p[P_recSrc] != 0 ? kbOut : x) + kbOut;
 
       // recorder tap (no click)
       if (recOn) { if (!recRing.push((float)y)) recDropped.fetch_add(1, std::memory_order_relaxed); }
@@ -560,6 +564,9 @@ class Engine {
 
  public:
   Studio st;
+  Synth kb;
+  // keyboard note: CMD_KB_NOTE + note * 128 + velocity (0 = off); CMD_KB_ALLOFF releases every key
+  static constexpr int CMD_KB_NOTE = 0x10000, CMD_KB_ALLOFF = 0x20000;
  private:
   double fs;
   double p[P_COUNT];
@@ -570,6 +577,7 @@ class Engine {
   enum { SLOT_FREE = 0, SLOT_USED = 1, SLOT_DIRTY = 2, SLOT_ZEROING = 3 };
   std::array<std::atomic<int>, MAX_LAYERS> slotState{};
 
+  double sKb = 0.8;
   double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
   double W[11] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0}; double wCoef = 0;
   double tIn = 1, gThr = 0, drGain = 1, drLevel = 1, tPre = 1, tStage2 = 1, mix2 = 0, tAmpVol = 1, tMaster = 1;
@@ -648,11 +656,14 @@ class Engine {
     tMaster = dbToLin(p[P_master]);
     beatLen = fs * beatSec;
     const double v8[8] = {p[P_stVol0], p[P_stVol1], p[P_stVol2], p[P_stVol3], p[P_stVol4], p[P_stVol5], p[P_stVol6], p[P_stVol7]};
+    kb.setSound((int)p[P_kbSound]);
     st.update(v8, p[P_drVol], p[P_drOn], p[P_swing], (int)p[P_swingMode], (int)p[P_drAud], p[P_stLat], (int)p[P_songBars],
               p[P_stLoop] != 0, (int)p[P_stMute], (int)p[P_stSolo], beatLen, (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12));
   }
 
   void handleCommand(int c) {
+    if (c >= CMD_KB_ALLOFF) { kb.allOff(); return; }
+    if (c >= CMD_KB_NOTE) { const int k = c - CMD_KB_NOTE; kb.note(k / 128, k % 128); return; }
     switch (c) {
       case CMD_LOOP_MAIN: case CMD_LOOP_STOP: case CMD_LOOP_UNDO: case CMD_LOOP_REDO: case CMD_LOOP_CLEAR: loopCommand(c); break;
       case CMD_REC_ON: recOn = true; break;
