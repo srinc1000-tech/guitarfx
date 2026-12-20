@@ -11,6 +11,11 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
 import android.os.Bundle
+import android.os.Looper
+import android.os.Handler
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.media.AudioDeviceCallback
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.WindowManager
@@ -98,6 +103,7 @@ class MainActivity : Activity() {
         setContentView(web)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
         foot.start()
+        (getSystemService(AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
     }
 
     private fun hideSystemBars() {
@@ -113,12 +119,35 @@ class MainActivity : Activity() {
         if (hasFocus) hideSystemBars()
     }
 
+    // ---- audio input: only external devices (the 3.5 mm jack, USB audio). The phone's own mics are never used.
+    private val externalTypes = setOf(
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY,
+    )
+    private fun externalInputId(): Int {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val ins = am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type in externalTypes }
+        return (ins.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } ?: ins.firstOrNull())?.id ?: 0
+    }
+    private var lastInputId = -1
+    private fun inputChanged() {
+        val id = externalInputId()
+        if (id == lastInputId) return
+        lastInputId = id
+        if (wantAudio) NativeEngine.start(id)
+        web.post { web.evaluateJavascript("window.onInputDevice && window.onInputDevice(${id > 0})", null) }
+    }
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = inputChanged()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = inputChanged()
+    }
+
     override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
     override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion) }
     override fun onStart() {
-        super.onStart(); if (wantAudio) NativeEngine.start()
+        super.onStart(); if (wantAudio) NativeEngine.start(externalInputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
         if (::billing.isInitialized) billing.refresh() // a pending payment may have gone through
     }
@@ -178,7 +207,7 @@ class MainActivity : Activity() {
                 runOnUiThread { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
                 return "permission"
             }
-            val ok = NativeEngine.start()
+            val ok = NativeEngine.start(externalInputId())
             wantAudio = ok
             return if (ok) "ok" else "error"
         }
@@ -206,7 +235,7 @@ class MainActivity : Activity() {
                     put("recLen", m[10].toInt()); put("layers", m[11].toInt()); put("redo", m[12].toInt())
                     put("bars", m[13].toInt()); put("target", m[14].toInt())
                 })
-                put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0)
+                put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0); put("extIn", NativeEngine.hasInput())
                 if (m.size > 20) put("wah", m[20].toDouble())
                 if (m.size > 22) { put("pcIn", m[21].toDouble()); put("pcNote", m[22].toDouble()) }
                 if (m.size > 35) put("st", JSONObject().apply {

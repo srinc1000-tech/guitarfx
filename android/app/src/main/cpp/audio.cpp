@@ -66,6 +66,8 @@ std::atomic<bool> gWorkerRun{false};
 std::vector<float> gRecording;  // filled by the worker thread
 std::mutex gRecLock;
 std::atomic<bool> gRecActive{false};
+// the external input to use (wired jack, USB audio). 0 = none: the phone's own microphone is never opened
+int gInId = 0;
 
 void workerLoop() {
   float tmp[4096];
@@ -108,8 +110,11 @@ bool openStreams() {
   if (r != oboe::Result::OK) { LOGE("output open failed: %s", oboe::convertToText(r)); return false; }
   const int sr = g.out->getSampleRate();
 
+  // input: only an external device the app picked by id; without one, run output-only (silence in)
+  if (gInId > 0) {
   oboe::AudioStreamBuilder ib;
   ib.setDirection(oboe::Direction::Input)
+      ->setDeviceId(gInId)
       ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
       ->setSharingMode(oboe::SharingMode::Exclusive)
       ->setFormat(oboe::AudioFormat::Float)
@@ -120,8 +125,11 @@ bool openStreams() {
   r = ib.openStream(g.in);
   if (r != oboe::Result::OK) {
     LOGE("input open failed: %s", oboe::convertToText(r));
-    g.out->close(); g.out.reset();
-    return false;
+    g.in.reset();
+  } else if (g.in->getDeviceId() != gInId) {   // routed somewhere else (e.g. the built-in mic): refuse it
+    LOGE("input routed to device %d instead of %d; not using it", g.in->getDeviceId(), gInId);
+    g.in->close(); g.in.reset();
+  }
   }
   // smallest safe output buffer: two bursts
   g.out->setBufferSizeInFrames(g.out->getFramesPerBurst() * 2);
@@ -134,7 +142,7 @@ bool openStreams() {
   }
   g.drainCallbacks = 4;
   g.needsRestart = false;
-  if (g.in->requestStart() != oboe::Result::OK || g.out->requestStart() != oboe::Result::OK) {
+  if ((g.in && g.in->requestStart() != oboe::Result::OK) || g.out->requestStart() != oboe::Result::OK) {
     LOGE("start failed"); closeStreams(); return false;
   }
   g.running = true;
@@ -190,12 +198,19 @@ std::string jstr(JNIEnv* env, jstring s) {
 
 extern "C" {
 
-JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_start(JNIEnv*, jclass) {
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_start(JNIEnv*, jclass, jint inputId) {
   std::lock_guard<std::mutex> lk(gLock);
-  if (g.running) return JNI_TRUE;
+  if (g.running && inputId == gInId) return JNI_TRUE;
+  if (g.running) closeStreams();   // the input device changed
+  gInId = inputId;
   const bool ok = openStreams();
   if (ok && !gWorkerRun) { gWorkerRun = true; gWorker = std::thread(workerLoop); }
   return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_hasInput(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return g.running && g.in ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_stop(JNIEnv*, jclass) {

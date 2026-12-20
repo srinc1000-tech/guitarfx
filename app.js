@@ -813,8 +813,9 @@ const NATIVE = !!(window.NativeAudio && NativeAudio.isNative && NativeAudio.isNa
 let nativeLevels = { level: 0, bass: 0, high: 0 }, nativePoll = 0;
 function startNative() {
   const r = NativeAudio.start();
-  if (r === 'permission') { toast('Allow the microphone so the guitar input can be heard', 4000); return; }
+  if (r === 'permission') { toast('Allow audio recording so the guitar on the headphone jack or USB can be heard — the phone\'s own microphone is never used', 5000); return; }
   if (r !== 'ok') { toast('Could not start audio. Plug in headphones and try again.', 5000); return; }
+  setTimeout(() => { try { if (!JSON.parse(NativeAudio.poll()).extIn) window.onInputDevice(false); } catch {} }, 600);
   if (!ctx) {
     ctx = {
       sampleRate: 48000, state: 'running',
@@ -831,6 +832,8 @@ function startNative() {
   $('intro').hidden = true;
   listDevices(); requestWakeLock();
 }
+// Android app: only the headphone jack or USB audio is ever used as the input, never the phone's microphone
+window.onInputDevice = (has) => toast(has ? 'Guitar input connected' : 'No guitar input plugged in — the phone\'s microphone stays off', 3500);
 window.onNativePermission = (ok) => { if (ok) startAudio(); else toast('The microphone permission is needed for the guitar input.', 5000); };
 function pollNative() {
   if (!ctx || ctx.state !== 'running') return;
