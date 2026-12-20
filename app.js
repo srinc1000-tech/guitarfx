@@ -811,6 +811,7 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) list
 // A tiny stand-in for the AudioContext/AudioWorkletNode lets the rest of this file stay the same.
 const NATIVE = !!(window.NativeAudio && NativeAudio.isNative && NativeAudio.isNative());
 let nativeLevels = { level: 0, bass: 0, high: 0 }, nativePoll = 0;
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function startNative() {
   const r = NativeAudio.start();
   if (r === 'permission') { toast('Allow audio recording so the guitar on the headphone jack or USB can be heard — the phone\'s own microphone is never used', 5000); return; }
@@ -841,6 +842,14 @@ function pollNative() {
   if (m.sampleRate) ctx.sampleRate = m.sampleRate;
   nativeLevels = m;
   $('latency').textContent = m.latencyMs ? `${Math.round(m.latencyMs)} ms (input + output)` : 'n/a';
+  const ii = $('inputInfo'), inp = m.input || {};
+  if (ii) {
+    ii.hidden = false;
+    const rates = (inp.rates || []).filter(Boolean);
+    ii.innerHTML = m.extIn
+      ? `Input: <b>${esc(inp.name || 'external input')}</b> · ${esc(inp.kind || '')}${rates.length ? ` · ${rates.map((r) => r / 1000 + 'k').join('/')}` : ''}`
+      : 'Input: <b>nothing plugged in</b> · the phone\'s microphone is never used';
+  }
   onEngineMessage({ data: { type: 'meter', ...m } });
 }
 function nativeSend(msg) {

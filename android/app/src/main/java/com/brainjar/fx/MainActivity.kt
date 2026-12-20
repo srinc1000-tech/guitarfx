@@ -124,10 +124,21 @@ class MainActivity : Activity() {
         AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY,
     )
+    @Volatile private var inputInfo = JSONObject()
     private fun externalInputId(): Int {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val ins = am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type in externalTypes }
-        return (ins.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } ?: ins.firstOrNull())?.id ?: 0
+        val d = ins.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } ?: ins.firstOrNull()
+        inputInfo = if (d == null) JSONObject() else JSONObject().apply {
+            put("name", d.productName?.toString() ?: "")
+            put("kind", when (d.type) {
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "headphone jack"
+                AudioDeviceInfo.TYPE_LINE_ANALOG -> "line in"
+                else -> "USB audio (adapter or interface)"
+            })
+            put("rates", JSONArray().apply { d.sampleRates.forEach { put(it) } })
+        }
+        return d?.id ?: 0
     }
     private var lastInputId = -1
     private fun inputChanged() {
@@ -235,7 +246,7 @@ class MainActivity : Activity() {
                     put("recLen", m[10].toInt()); put("layers", m[11].toInt()); put("redo", m[12].toInt())
                     put("bars", m[13].toInt()); put("target", m[14].toInt())
                 })
-                put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0); put("extIn", NativeEngine.hasInput())
+                put("sampleRate", m[16].toInt()); put("latencyMs", m[17].toDouble()); put("running", m[18] > 0); put("extIn", NativeEngine.hasInput()); put("input", inputInfo)
                 if (m.size > 20) put("wah", m[20].toDouble())
                 if (m.size > 22) { put("pcIn", m[21].toDouble()); put("pcNote", m[22].toDouble()) }
                 if (m.size > 35) put("st", JSONObject().apply {
