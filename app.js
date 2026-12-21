@@ -37,6 +37,9 @@ const MODULES = [
   { id: 'jar', name: 'The Jar', sub: 'input · noise gate', toggle: 'gateOn', fsLabel: 'Synapse gate', art: 'jar', controls: [
     { k: 'inputGain', label: 'Brain stem', ...db(-12, 24) },
     { k: 'gateThresh', label: 'Synapse', min: -90, max: -20, step: 1, fmt: (v) => v + ' dB' }] },
+  { id: 'swell', name: 'Slow Thought', sub: 'volume swell', toggle: 'swOn', controls: [
+    { k: 'swRise', label: 'Rise', min: 0, max: 1, step: 0.01, fmt: (v) => { const t = 0.05 + 1.95 * v * v; return t < 1 ? Math.round(t * 1000) + ' ms' : t.toFixed(1) + ' s'; } },
+    { k: 'swSens', label: 'Sens', ...pct }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
   { id: 'flanger', name: 'Mind Warp', sub: 'flanger', toggle: 'flangerOn', controls: [
@@ -77,6 +80,7 @@ const THEMES = {
     mods: {
       pitch:  { name: 'Perfect Prism',  sub: 'vocal pitch correct' },
       jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
+      swell:  { name: 'Crystal Bloom',  sub: 'volume swell' },
       drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
       flanger: { name: 'Spectral Flange', sub: 'flanger' },
       chorus: { name: 'Prism Split',    sub: 'chorus' },
@@ -341,6 +345,7 @@ const FACTORY = {
   'Classic Rock': { ampModel: 1, ampGain: 0.8, bass: 1, mid: 1, treble: 1, cabType: 1, delayOn: true, delayTime: 380, delayFeedback: 0.25, delayMix: 0.18, reverbMix: 0.12 },
   'High Gain': { ampModel: 2, ampGain: 0.7, bass: 2, mid: -3, treble: 1, presence: 2, cabType: 1, gateThresh: -50, driveOn: true, drive: 0.15, driveTone: 0.6, driveLevel: 0.75, reverbMix: 0.08 },
   'Ambient Swell': { ampModel: 0, ampGain: 0.3, cabType: 0, chorusOn: true, chorusRate: 0.2, chorusDepth: 0.7, chorusMix: 0.5, delayOn: true, delaySync: 0.75, delayFeedback: 0.55, delayTone: 0.4, delayMix: 0.4, reverbOn: true, reverbSize: 0.92, reverbDamp: 0.3, reverbMix: 0.45 },
+  'Violin Swells': { ampModel: 0, ampGain: 0.35, swOn: true, swRise: 0.55, swSens: 0.5, delayOn: true, delayTime: 420, delayFeedback: 0.45, delayMix: 0.3, reverbOn: true, reverbSize: 0.8, reverbMix: 0.35 },
   'Funky Auto-Wah': { ampModel: 0, ampGain: 0.4, cabType: 0, wahOn: true, wahMode: 0, wahSens: 0.6, wahQ: 0.6, reverbOn: true, reverbMix: 0.12 },
   'Robot Vocal': { pcOn: true, pcSpeed: 0, pcScale: 0, pcMix: 1, driveOn: false, ampOn: false, cabOn: false, gateOn: true, gateThresh: -50,
     delayOn: true, delayTime: 260, delayFeedback: 0.2, delayMix: 0.15, reverbOn: true, reverbMix: 0.2 },
@@ -410,7 +415,7 @@ async function importPresets(file) {
 // ------------------------------------------------------------------ Loboto-Tone Pro (one-time unlock)
 // Free: The Jar, Overdrive, Reverb, Amp + cab, tuner, metronome, looper (30 s loops), hologram, 3 own presets.
 // Pro: vocal pitch correct, flanger, chorus, delay, wah, Digital Bismuth Fuzz theme, unlimited loops and presets, recording, WAV export.
-const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn' };
+const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn', swell: 'swOn' };
 const FREE_LOOP_SECONDS = 30, FREE_PRESETS = 3;
 const HAS_BILLING = !!(window.NativeAudio && NativeAudio.proState);
 let proState = HAS_BILLING ? String(NativeAudio.proState()) : 'unavailable'; // pro | free | pending | unavailable

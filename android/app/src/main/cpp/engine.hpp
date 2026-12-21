@@ -214,6 +214,7 @@ struct Reverb {
 #define GFX_PARAMS(X) \
   X(inputGain, 0) X(gateOn, 1) X(gateThresh, -58) \
   X(pcOn, 0) X(pcKey, 0) X(pcScale, 0) X(pcSpeed, 0.35) X(pcMix, 1) \
+  X(swOn, 0) X(swRise, 0.45) X(swSens, 0.5) \
   X(wahOn, 0) X(wahMode, 0) X(wahPos, 0.5) X(wahSens, 0.6) X(wahRate, 0.35) X(wahQ, 0.5) \
   X(driveOn, 0) X(drive, 0.5) X(driveTone, 0.5) X(driveLevel, 0.5) \
   X(ampOn, 1) X(ampModel, 1) X(ampGain, 0.5) X(bass, 0) X(mid, 0) X(treble, 0) X(presence, 0) X(ampVolume, 0.6) \
@@ -304,6 +305,7 @@ class Engine {
     for (int i = 0; i < P_COUNT; i++) { p[i] = paramDefault(i); pending[i].store(p[i]); }
     smooth = coefFor(0.02, fs); wCoef = coefFor(0.015, fs);
     gRel = coefFor(0.08, fs); gEnvRel = coefFor(0.05, fs); gAtk = coefFor(0.001, fs);
+    swFRel = std::exp(-1 / (0.01 * fs)); swSC = 1 - std::exp(-1 / (0.1 * fs)); swHoldN = (long)std::floor(0.04 * fs);
     wahAtk = coefFor(0.004, fs); wahRel = coefFor(0.15, fs); wahSm = coefFor(0.008, fs);
     dlCur = 0.38 * fs; dlGlide = coefFor(0.12, fs);
     clickDecay = std::exp(-1.0 / (0.025 * fs));
@@ -374,16 +376,16 @@ class Engine {
     st.beginBlock();
 
     const double sm = smooth, wc = wCoef;
-    const double tgt[11] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
+    const double tgt[12] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
                              p[P_chorusOn] ? 1.0 : 0.0, p[P_delayOn] ? 1.0 : 0.0, p[P_reverbOn] ? 1.0 : 0.0, p[P_monitor] ? 1.0 : 0.0,
-                             p[P_wahOn] ? 1.0 : 0.0, p[P_flangerOn] ? 1.0 : 0.0, p[P_pcOn] ? 1.0 : 0.0 };
+                             p[P_wahOn] ? 1.0 : 0.0, p[P_flangerOn] ? 1.0 : 0.0, p[P_pcOn] ? 1.0 : 0.0, p[P_swOn] ? 1.0 : 0.0 };
     double& Wgate = W[0]; double& Wdrive = W[1]; double& Wamp = W[2]; double& Wcab = W[3];
     double& Wchorus = W[4]; double& Wdelay = W[5]; double& Wreverb = W[6]; double& Wmon = W[7];
-    double& Wwah = W[8]; double& Wfl = W[9]; double& Wpc = W[10];
+    double& Wwah = W[8]; double& Wfl = W[9]; double& Wpc = W[10]; double& Wsw = W[11];
     const int bpb = (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12);
 
     for (int i = 0; i < n; i++) {
-      for (int k = 0; k < 11; k++) W[k] += (tgt[k] - W[k]) * wc;
+      for (int k = 0; k < 12; k++) W[k] += (tgt[k] - W[k]) * wc;
       sIn += (tIn - sIn) * sm;
       sPre += (tPre - sPre) * sm;
       sAmpVol += (tAmpVol - sAmpVol) * sm;
@@ -423,6 +425,18 @@ class Engine {
         wahIc1 = 2 * v1 - wahIc1; wahIc2 = 2 * v2 - wahIc2;
         const double y = v1 * k * 3.2 + v2 * 0.35;
         x += (y - x) * Wwah;
+      }
+
+      // swell: a new note (a jump above the recent level) restarts a fade-in from silence
+      {
+        const double as = std::fabs(x);
+        swEf = as > swEf ? as : swEf * swFRel;
+        swEs += (swEf - swEs) * swSC;
+        swHold++;
+        if (swEf > swTh && swEf > swEs * 1.6 + 1e-5 && swHold > swHoldN) { swG = 0; swHold = 0; }
+        else if (swEf < swTh * 0.5) swG = 0;
+        else if (swG < 1) swG = std::min(1.0, swG + swInc);
+        if (Wsw > 1e-4) { const double c = swG * swG * (3 - 2 * swG); x *= 1 - Wsw + Wsw * c; }
       }
 
       // drive
@@ -579,13 +593,14 @@ class Engine {
 
   double sKb = 0.8;
   double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
-  double W[11] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0}; double wCoef = 0;
+  double W[12] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0}; double wCoef = 0;
   double tIn = 1, gThr = 0, drGain = 1, drLevel = 1, tPre = 1, tStage2 = 1, mix2 = 0, tAmpVol = 1, tMaster = 1;
   double gEnv = 0, gGain = 1; bool gOpen = false; double gRel = 0, gEnvRel = 0, gAtk = 0;
   Biquad drHp, drMid, drLp; TubeStage drStage{0.05};
   Biquad ampHp, ampInter, ampInterHp, toneB, toneM, toneT, toneP; TubeStage ampStage1{0.2}, ampStage2{0.1};
   Biquad cab[7];
   PitchCorrector pc;
+  double swEf = 0, swEs = 0, swG = 1, swTh = 0.003, swInc = 0.0001, swFRel = 0, swSC = 0; long swHold = 0, swHoldN = 1920;
   double wahIc1 = 0, wahIc2 = 0, wahEnv = 0, wahPhase = 0, wahU = 0.5, wahAtk = 0, wahRel = 0, wahSm = 0, wahInc = 0, wahK = 0.1, wahSensMul = 1;
   DelayLine flLine; double flPhase = 0, flInc = 0, flFb = 0;
   DelayLine chLine; double chPhase = 0, chInc = 0;
@@ -640,6 +655,8 @@ class Engine {
       cab[4].set(Bq::PEAK, fs, 2600, 1.4, 4); cab[5].set(Bq::LP, fs, 4600, 0.9); cab[6].set(Bq::LP, fs, 5200, 0.6);
     }
     pc.set(p[P_pcKey], p[P_pcScale], p[P_pcSpeed]);
+    swTh = std::pow(10.0, (-20 - 40 * clampd(p[P_swSens], 0, 1)) / 20);
+    swInc = 1 / ((0.05 + 1.95 * p[P_swRise] * p[P_swRise]) * fs);
     wahInc = TWO_PI * (0.1 + 5.9 * p[P_wahRate] * p[P_wahRate]) / fs;
     wahK = 1 / (1.5 + 8 * p[P_wahQ]);
     wahSensMul = 2 + 40 * p[P_wahSens] * p[P_wahSens];

@@ -213,6 +213,7 @@ const DEFAULTS = {
   inputGain: 0,            // dB  -12..+24
   gateOn: true, gateThresh: -58,          // dB
   pcOn: false, pcKey: 0, pcScale: 0, pcSpeed: 0.35, pcMix: 1,   // vocal pitch correct: key 0 = C, scale 0 chromatic / 1 major / 2 minor
+  swOn: false, swRise: 0.45, swSens: 0.5,   // swell: each note fades in from silence
   wahOn: false, wahMode: 0, wahPos: 0.5, wahSens: 0.6, wahRate: 0.35, wahQ: 0.5,   // mode 0 = auto (envelope), 1 = sweep (LFO), 2 = foot (manual)
   driveOn: false, drive: 0.5, driveTone: 0.5, driveLevel: 0.5,
   ampOn: true, ampModel: 1, ampGain: 0.5, bass: 0, mid: 0, treble: 0, presence: 0, ampVolume: 0.6,
@@ -660,7 +661,7 @@ class GuitarEngineCore {
     this.sIn = 1; this.sPre = 1; this.sStage2 = 1; this.sAmpVol = 1; this.sMaster = 1; this.sLoopLvl = 1;
     this.smooth = coef(0.02, fs);
     // bypass crossfades (0 = bypassed, 1 = on)
-    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0, pc: 0 };
+    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0, pc: 0, sw: 0 };
     this.wCoef = coef(0.015, fs);
 
     // gate
@@ -668,6 +669,8 @@ class GuitarEngineCore {
     this.gRel = coef(0.08, fs); this.gEnvRel = coef(0.05, fs); this.gAtk = coef(0.001, fs);
 
     // wah (state-variable band-pass, Simper/Zavalishin TPT form)
+    this.swEf = 0; this.swEs = 0; this.swG = 1; this.swHold = 0; this.swTh = 0.003; this.swInc = 0.0001;
+    this.swFRel = Math.exp(-1 / (0.01 * fs)); this.swSC = 1 - Math.exp(-1 / (0.1 * fs)); this.swHoldN = Math.floor(0.04 * fs);
     this.wahIc1 = 0; this.wahIc2 = 0; this.wahEnv = 0; this.wahPhase = 0; this.wahU = 0.5;
     this.wahAtk = coef(0.004, fs); this.wahRel = coef(0.15, fs); this.wahSm = coef(0.008, fs);
 
@@ -764,6 +767,8 @@ class GuitarEngineCore {
 
     this.pc.set(p.pcKey, p.pcScale, p.pcSpeed);
     // wah: LFO 0.1..6 Hz, resonance Q 1.5..9.5, auto-wah sensitivity
+    this.swTh = Math.pow(10, (-20 - 40 * clamp(p.swSens, 0, 1)) / 20);
+    this.swInc = 1 / ((0.05 + 1.95 * p.swRise * p.swRise) * this.fs);
     this.wahInc = TWO_PI * (0.1 + 5.9 * p.wahRate * p.wahRate) / fs;
     this.wahK = 1 / (1.5 + 8 * p.wahQ);
     this.wahSensMul = 2 + 40 * p.wahSens * p.wahSens;
@@ -917,7 +922,7 @@ class GuitarEngineCore {
     const tgt = {
       gate: p.gateOn ? 1 : 0, drive: p.driveOn ? 1 : 0, amp: p.ampOn ? 1 : 0, cab: p.cabOn ? 1 : 0,
       chorus: p.chorusOn ? 1 : 0, delay: p.delayOn ? 1 : 0, reverb: p.reverbOn ? 1 : 0, monitor: p.monitor ? 1 : 0,
-      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0, pc: p.pcOn ? 1 : 0,
+      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0, pc: p.pcOn ? 1 : 0, sw: p.swOn ? 1 : 0,
     };
     const out0 = outputs[0];
     for (let i = 0; i < n; i++) {
@@ -961,6 +966,18 @@ class GuitarEngineCore {
         this.wahIc1 = 2 * v1 - this.wahIc1; this.wahIc2 = 2 * v2 - this.wahIc2;
         const y = v1 * k * 3.2 + v2 * 0.35;
         x += (y - x) * W.wah;
+      }
+
+      // --- swell: a new note (a jump above the recent level) restarts a fade-in from silence
+      {
+        const as = Math.abs(x);
+        this.swEf = as > this.swEf ? as : this.swEf * this.swFRel;
+        this.swEs += (this.swEf - this.swEs) * this.swSC;
+        this.swHold++;
+        if (this.swEf > this.swTh && this.swEf > this.swEs * 1.6 + 1e-5 && this.swHold > this.swHoldN) { this.swG = 0; this.swHold = 0; }
+        else if (this.swEf < this.swTh * 0.5) this.swG = 0;
+        else if (this.swG < 1) this.swG = Math.min(1, this.swG + this.swInc);
+        if (W.sw > 1e-4) { const c = this.swG * this.swG * (3 - 2 * this.swG); x *= 1 - W.sw + W.sw * c; }
       }
 
       // --- drive pedal

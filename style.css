@@ -746,3 +746,9 @@ body[data-theme="bismuth"] .fstitle, body[data-theme="bismuth"] .probtn2 { color
 .kbk.black { height: 60%; background: linear-gradient(#333, #0b0b0b); border: 1px solid #000; z-index: 2; }
 .kbk.white.down { background: linear-gradient(#bff6ea, var(--fluid)); }
 .kbk.black.down { background: linear-gradient(#1f6f62, var(--fluid)); }
+
+/* swell pedal: amber fading up out of dark, like a note blooming in */
+.pedal.swell { --c1: #f0a23a; --c2: #3a1c0a; --kc: #ffe3b0; --led: #ffc46b; --ink: #fff4e3;
+  background-image: repeating-linear-gradient(0deg, rgba(0,0,0,0.10) 0 2px, transparent 2px 9px), linear-gradient(0deg, var(--c1) 0%, #b5591f 45%, var(--c2) 100%); }
+body[data-theme="bismuth"] .pedal.swell { --iri2: linear-gradient(0deg, #f3d08c, #e39bd8 50%, #3a2160); --kc: #fff0c2; --led: var(--gold);
+  background-image: linear-gradient(165deg, rgba(10,6,20,0.15), rgba(10,6,20,0.6)), var(--iri2); }
