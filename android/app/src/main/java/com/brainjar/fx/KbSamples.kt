@@ -38,9 +38,8 @@ class KbSamples(private val ctx: Context, private val done: (Int, Boolean) -> Un
         val ogg = File(ctx.cacheDir, "kb-$key.ogg")
         if (!ogg.exists() || ogg.length() == 0L) ctx.assets.open("www/samples/$key.ogg").use { input -> ogg.outputStream().use { input.copyTo(it) } }
         val (pcm, sr) = decode(ogg.absolutePath, index.optInt("len", 0))
-        // line the decoded audio up with the index (decoders may add or drop a few samples at the start)
-        var first = 0; while (first < pcm.size && Math.abs(pcm[first].toInt()) < 64) first++
-        val shift = first - index.optInt("first", first)
+        // line the decoded audio up with the index: find the first note's fingerprint (decoders may add or drop a few samples)
+        val shift = alignShift(pcm, index.optJSONArray("fp"), index.optInt("fpAt", 0))
         val notes = index.getJSONArray("notes")
         val flat = IntArray(notes.length() * 5)
         for (k in 0 until notes.length()) {
@@ -49,6 +48,21 @@ class KbSamples(private val ctx: Context, private val done: (Int, Boolean) -> Un
             flat[k * 5 + 3] = n.getInt("ls"); flat[k * 5 + 4] = n.getInt("le")
         }
         return NativeEngine.kbLoad(i, pcm, sr, flat) || NativeEngine.kbLoaded(i)
+    }
+
+    private fun alignShift(d: ShortArray, fpJ: org.json.JSONArray?, at: Int): Int {
+        if (fpJ == null || fpJ.length() == 0) return 0
+        val fp = DoubleArray(fpJ.length()) { fpJ.getDouble(it) }
+        var rn = 0.0; for (v in fp) rn += v * v; rn = Math.sqrt(rn) + 1e-9
+        var best = -2.0; var bs = 0
+        for (sh in -2048..2048) {
+            val a = at + sh; if (a < 0 || a + fp.size > d.size) continue
+            var dot = 0.0; var sn = 0.0
+            for (k in fp.indices) { val x = d[a + k].toDouble(); dot += x * fp[k]; sn += x * x }
+            val c = dot / (Math.sqrt(sn) * rn + 1e-12)
+            if (c > best) { best = c; bs = sh }
+        }
+        return bs
     }
 
     private fun decode(path: String, expected: Int): Pair<ShortArray, Int> {

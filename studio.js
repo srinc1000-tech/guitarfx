@@ -654,6 +654,26 @@ const KB_KEYS = ['piano', 'organ', 'epiano', 'synth', 'bass', 'strings'];
 const kbState = [0, 0, 0, 0, 0, 0];   // 0 not loaded, 1 loading, 2 ready
 let kbCtx = null;
 window.onKbLoaded = (i, ok) => { kbState[i] = ok ? 2 : 0; if (kbOpen) renderKbSounds(); };
+// decode at the files' own rate (older Safari only has the callback form)
+function decodeAt(bytes, sr) {
+  const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const oc = new Off(1, 1, sr);
+  return new Promise((res, rej) => { const p = oc.decodeAudioData(bytes, res, rej); if (p && p.then) p.then(res, rej); });
+}
+// decoders can add or drop a few samples at the start: find where the first note's fingerprint really is
+function alignShift(data, fp, at) {
+  if (!fp || !fp.length) return 0;
+  let rn = 0; for (const v of fp) rn += v * v; rn = Math.sqrt(rn) + 1e-9;
+  let best = -2, bs = 0;
+  for (let sh = -2048; sh <= 2048; sh++) {
+    const a = at + sh; if (a < 0 || a + fp.length > data.length) continue;
+    let dot = 0, sn = 0;
+    for (let k = 0; k < fp.length; k++) { const x = data[a + k]; dot += x * fp[k]; sn += x * x; }
+    const c = dot / (Math.sqrt(sn) * rn + 1e-12);
+    if (c > best) { best = c; bs = sh; }
+  }
+  return bs;
+}
 async function kbPrepare(i) {
   if (!ctx || i < 0 || i > 5) return;
   if (NATIVE) {
@@ -666,11 +686,17 @@ async function kbPrepare(i) {
   if (kbState[i]) return;
   kbState[i] = 1; if (kbOpen) renderKbSounds();
   try {
-    const [idx, ogg] = await Promise.all([fetch(`samples/${KB_KEYS[i]}.json`).then((r) => r.json()), fetch(`samples/${KB_KEYS[i]}.ogg`).then((r) => r.arrayBuffer())]);
-    const buf = await new OfflineAudioContext(1, 1, idx.sr).decodeAudioData(ogg);
+    const idx = await fetch(`samples/${KB_KEYS[i]}.json`).then((r) => r.json());
+    // Ogg where the browser plays it, AAC (.m4a) otherwise (Safari on older iPhones)
+    const probe = document.createElement('audio');
+    const order = probe.canPlayType && probe.canPlayType('audio/ogg; codecs="vorbis"') ? ['ogg', 'm4a'] : ['m4a', 'ogg'];
+    let buf = null;
+    for (const ext of order) {
+      try { const bytes = await fetch(`samples/${KB_KEYS[i]}.${ext}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }); buf = await decodeAt(bytes, idx.sr); break; } catch (e) { /* try the other format */ }
+    }
+    if (!buf) throw new Error('no format decoded');
     const data = new Float32Array(buf.getChannelData(0));
-    let first = 0; while (first < data.length && Math.abs(data[first]) < 64 / 32768) first++;
-    const shift = first - (idx.first ?? first);
+    const shift = alignShift(data, idx.fp, idx.fpAt);
     const notes = idx.notes.map((n) => ({ ...n, s: n.s + shift }));
     send({ type: 'kbLoad', i, data, sr: buf.sampleRate, notes }, [data.buffer]);
     kbState[i] = 2;
