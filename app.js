@@ -40,6 +40,9 @@ const MODULES = [
   { id: 'swell', name: 'Slow Thought', sub: 'volume swell', toggle: 'swOn', controls: [
     { k: 'swRise', label: 'Rise', min: 0, max: 1, step: 0.01, fmt: (v) => { const t = 0.05 + 1.95 * v * v; return t < 1 ? Math.round(t * 1000) + ' ms' : t.toFixed(1) + ' s'; } },
     { k: 'swSens', label: 'Sens', ...pct }] },
+  { id: 'octave', name: 'Split Brain', sub: 'octave', toggle: 'ocOn', controls: [
+    { k: 'ocSub', label: 'Low', ...pct }, { k: 'ocUp', label: 'High', ...pct },
+    { k: 'ocDry', label: 'Guitar', ...pct }, { k: 'ocTone', label: 'Tone', ...pct }] },
   { id: 'drive', name: 'Neural Overdrive', sub: 'overdrive', toggle: 'driveOn', controls: [
     { k: 'drive', label: 'Drive', ...pct }, { k: 'driveTone', label: 'Tone', ...pct }, { k: 'driveLevel', label: 'Level', ...pct }] },
   { id: 'flanger', name: 'Mind Warp', sub: 'flanger', toggle: 'flangerOn', controls: [
@@ -81,6 +84,7 @@ const THEMES = {
       pitch:  { name: 'Perfect Prism',  sub: 'vocal pitch correct' },
       jar:    { name: 'Seed Crystal',   sub: 'input · noise gate', fs: 'Lattice gate', k: { inputGain: 'Input', gateThresh: 'Threshold' } },
       swell:  { name: 'Crystal Bloom',  sub: 'volume swell' },
+      octave: { name: 'Twin Lattice',   sub: 'octave' },
       drive:  { name: 'Bismuth Fuzz',   sub: 'overdrive' },
       flanger: { name: 'Spectral Flange', sub: 'flanger' },
       chorus: { name: 'Prism Split',    sub: 'chorus' },
@@ -271,6 +275,7 @@ const DECO = (() => {
       [0, 1, 2, 3, 4].map((i) => `<path class="tick" d="M153 ${82 + i * 16}h5M12 ${82 + i * 16}h5"/>`).join('')),
     swell: S(bars + silk(14, 74, 5) + silk(134, 74, 5) + bundle(46, 76, 104, -1) + bundle(106, 76, 104, 1) +
       bundle(46, 200, 240, -1) + bundle(106, 200, 240, 1) + silk(14, 214, 4) + silk(134, 214, 4)),
+    octave: S(bars + scope(70, 34, sine(87, 11, 80, 'wv mov2')) + scope(214, 34, sine(231, 7, 20, 'wv mov')) + '<path class="neon thin" d="M6 87V231M164 87V231"/>'),
     drive: S(bars + '<path class="neon" d="M170 54 150 74V130L30 250V318"/><path class="neon thin" d="M170 70 158 82V138L42 254V318"/>' +
       '<path class="neon" d="M0 96 20 116V150"/><circle class="tr" cx="26" cy="78" r="7"/><circle class="tr" cx="26" cy="78" r="3"/>' + silk(40, 74, 3) + silk(110, 232, 4)),
     flanger: S(bars + scope(70, 34, sine(87, 8, 34, 'wv mov')) + scope(214, 34, sine(231, 10, 56, 'wv mov2'))),
@@ -387,6 +392,8 @@ const FACTORY = {
   'High Gain': { ampModel: 2, ampGain: 0.7, bass: 2, mid: -3, treble: 1, presence: 2, cabType: 1, gateThresh: -50, driveOn: true, drive: 0.15, driveTone: 0.6, driveLevel: 0.75, reverbMix: 0.08 },
   'Ambient Swell': { ampModel: 0, ampGain: 0.3, cabType: 0, chorusOn: true, chorusRate: 0.2, chorusDepth: 0.7, chorusMix: 0.5, delayOn: true, delaySync: 0.75, delayFeedback: 0.55, delayTone: 0.4, delayMix: 0.4, reverbOn: true, reverbSize: 0.92, reverbDamp: 0.3, reverbMix: 0.45 },
   'Violin Swells': { ampModel: 0, ampGain: 0.35, swOn: true, swRise: 0.55, swSens: 0.5, delayOn: true, delayTime: 420, delayFeedback: 0.45, delayMix: 0.3, reverbOn: true, reverbSize: 0.8, reverbMix: 0.35 },
+  'Bass Guitar': { ocOn: true, ocSub: 1, ocUp: 0, ocDry: 0.05, ocTone: 0.5, ampOn: false, cabOn: false, reverbOn: false },
+  'Shimmer Octaves': { ampModel: 0, ampGain: 0.35, ocOn: true, ocSub: 0.2, ocUp: 0.6, ocDry: 0.8, ocTone: 0.85, chorusOn: true, chorusMix: 0.35, reverbOn: true, reverbSize: 0.85, reverbMix: 0.35 },
   'Funky Auto-Wah': { ampModel: 0, ampGain: 0.4, cabType: 0, wahOn: true, wahMode: 0, wahSens: 0.6, wahQ: 0.6, reverbOn: true, reverbMix: 0.12 },
   'Robot Vocal': { pcOn: true, pcSpeed: 0, pcScale: 0, pcMix: 1, driveOn: false, ampOn: false, cabOn: false, gateOn: true, gateThresh: -50,
     delayOn: true, delayTime: 260, delayFeedback: 0.2, delayMix: 0.15, reverbOn: true, reverbMix: 0.2 },
@@ -456,7 +463,7 @@ async function importPresets(file) {
 // ------------------------------------------------------------------ Loboto-Tone Pro (one-time unlock)
 // Free: The Jar, Overdrive, Reverb, Amp + cab, tuner, metronome, looper (30 s loops), hologram, 3 own presets.
 // Pro: vocal pitch correct, flanger, chorus, delay, wah, Digital Bismuth Fuzz theme, unlimited loops and presets, recording, WAV export.
-const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn', swell: 'swOn' };
+const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', delay: 'delayOn', wah: 'wahOn', swell: 'swOn', octave: 'ocOn' };
 const FREE_LOOP_SECONDS = 30, FREE_PRESETS = 3;
 const HAS_BILLING = !!(window.NativeAudio && NativeAudio.proState);
 let proState = HAS_BILLING ? String(NativeAudio.proState()) : 'unavailable'; // pro | free | pending | unavailable

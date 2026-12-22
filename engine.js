@@ -213,6 +213,7 @@ const DEFAULTS = {
   inputGain: 0,            // dB  -12..+24
   gateOn: true, gateThresh: -58,          // dB
   pcOn: false, pcKey: 0, pcScale: 0, pcSpeed: 0.35, pcMix: 1,   // vocal pitch correct: key 0 = C, scale 0 chromatic / 1 major / 2 minor
+  ocOn: false, ocSub: 0.5, ocUp: 0, ocDry: 0.7, ocTone: 0.6,   // octave pedal
   swOn: false, swRise: 0.45, swSens: 0.5,   // swell: each note fades in from silence
   wahOn: false, wahMode: 0, wahPos: 0.5, wahSens: 0.6, wahRate: 0.35, wahQ: 0.5,   // mode 0 = auto (envelope), 1 = sweep (LFO), 2 = foot (manual)
   driveOn: false, drive: 0.5, driveTone: 0.5, driveLevel: 0.5,
@@ -762,6 +763,48 @@ class Sampler {
   }
 }
 
+// ---------------------------------------------------------------- Octave pedal: polyphonic octave down / up
+// The signal is split into 80 narrow complex bands at ~8 kHz; halving or doubling each band's phase moves
+// every string's note an octave separately, so chords stay in tune.  C++: octaver.hpp mirrors this class.
+const OC_N = 80, OC_DN = 0.2, OC_UP = 0.3;
+class Octaver {
+  constructor(fs) {
+    this.D = Math.max(1, Math.floor(fs / 8000 + 0.5)); this.cnt = 0;
+    const lo = fs / this.D, lp = (f, q) => { const b = new Biquad(); b.set('lowpass', fs, f, q); return b; };
+    this.a1 = lp(2600, 0.541); this.a2 = lp(2600, 1.307);
+    this.d1 = lp(3400, 0.541); this.d2 = lp(3400, 1.307); this.u1 = lp(3400, 0.541); this.u2 = lp(3400, 1.307);
+    for (const k of ['cr', 'ci', 'g', 're', 'im', 's']) this[k] = new Float64Array(OC_N);
+    const fn = (n) => 480 * Math.pow(2, 0.027 * n) - 420;
+    for (let n = 0; n < OC_N; n++) {
+      const r = Math.exp(-Math.PI * (fn(n + 1) - fn(n - 1)) * 0.5 * 1.35 / lo), w = TWO_PI * fn(n) / lo;
+      this.cr[n] = r * Math.cos(w); this.ci[n] = r * Math.sin(w); this.g[n] = (1 - r) * 2; this.s[n] = 1;
+    }
+    this.dn0 = 0; this.dn1 = 0; this.up0 = 0; this.up1 = 0; this.down = 0; this.up = 0;
+  }
+  reset() { this.re.fill(0); this.im.fill(0); this.s.fill(1); this.dn0 = this.dn1 = this.up0 = this.up1 = 0; this.cnt = 0; }
+  process(x) {
+    const v = this.a2.process(this.a1.process(x));
+    if (++this.cnt >= this.D) {
+      this.cnt = 0;
+      const { cr, ci, g, re, im, s } = this;
+      let sd = 0, su = 0;
+      for (let n = 0; n < OC_N; n++) {
+        const pr = re[n], pi = im[n];
+        const yr = cr[n] * pr - ci[n] * pi + g[n] * v, yi = cr[n] * pi + ci[n] * pr;
+        if (yr < 0 && (yi < 0) !== (pi < 0)) s[n] = -s[n];   // crossed the branch cut: keep the half angle continuous
+        re[n] = yr; im[n] = yi;
+        const a = Math.sqrt(yr * yr + yi * yi) + 1e-12;
+        sd += s[n] * Math.sqrt(a * (a + yr) * 0.5);
+        su += (yr * yr - yi * yi) / a;
+      }
+      this.dn0 = this.dn1; this.dn1 = sd * OC_DN; this.up0 = this.up1; this.up1 = su * OC_UP;
+    }
+    const t = this.cnt / this.D;
+    this.down = this.d2.process(this.d1.process(this.dn0 + (this.dn1 - this.dn0) * t));
+    this.up = this.u2.process(this.u1.process(this.up0 + (this.up1 - this.up0) * t));
+  }
+}
+
 // ---------------------------------------------------------------- Engine core (no Web Audio dependency)
 class GuitarEngineCore {
   constructor(fs, post = () => {}) {
@@ -772,7 +815,7 @@ class GuitarEngineCore {
     this.sIn = 1; this.sPre = 1; this.sStage2 = 1; this.sAmpVol = 1; this.sMaster = 1; this.sLoopLvl = 1;
     this.smooth = coef(0.02, fs);
     // bypass crossfades (0 = bypassed, 1 = on)
-    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0, pc: 0, sw: 0 };
+    this.w = { gate: 1, drive: 0, amp: 1, cab: 1, chorus: 0, delay: 0, reverb: 1, monitor: 1, wah: 0, flanger: 0, pc: 0, sw: 0, oc: 0 };
     this.wCoef = coef(0.015, fs);
 
     // gate
@@ -787,6 +830,7 @@ class GuitarEngineCore {
 
     // vocal pitch correction
     this.pc = new PitchCorrector(fs);
+    this.oc = new Octaver(fs); this.ocLp = new Biquad(); this.ocWas = false; this.sOcS = 0; this.sOcU = 0; this.sOcD = 1;
 
     // flanger
     this.flLine = new DelayLine(Math.ceil(0.012 * fs)); this.flPhase = 0;
@@ -876,6 +920,7 @@ class GuitarEngineCore {
       c[4].set('peaking', fs, 2600, 1.4, 4); c[5].set('lowpass', fs, 4600, 0.9); c[6].set('lowpass', fs, 5200, 0.6);
     }
 
+    this.ocLp.set('lowpass', this.fs, 180 * Math.pow(22, clamp(p.ocTone, 0, 1)), 0.7);
     this.pc.set(p.pcKey, p.pcScale, p.pcSpeed);
     // wah: LFO 0.1..6 Hz, resonance Q 1.5..9.5, auto-wah sensitivity
     this.swTh = Math.pow(10, (-20 - 40 * clamp(p.swSens, 0, 1)) / 20);
@@ -1035,7 +1080,7 @@ class GuitarEngineCore {
     const tgt = {
       gate: p.gateOn ? 1 : 0, drive: p.driveOn ? 1 : 0, amp: p.ampOn ? 1 : 0, cab: p.cabOn ? 1 : 0,
       chorus: p.chorusOn ? 1 : 0, delay: p.delayOn ? 1 : 0, reverb: p.reverbOn ? 1 : 0, monitor: p.monitor ? 1 : 0,
-      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0, pc: p.pcOn ? 1 : 0, sw: p.swOn ? 1 : 0,
+      wah: p.wahOn ? 1 : 0, flanger: p.flangerOn ? 1 : 0, pc: p.pcOn ? 1 : 0, sw: p.swOn ? 1 : 0, oc: p.ocOn ? 1 : 0,
     };
     const out0 = outputs[0];
     for (let i = 0; i < n; i++) {
@@ -1061,6 +1106,15 @@ class GuitarEngineCore {
 
       // --- vocal pitch correction
       { const on = W.pc > 1e-4, y = this.pc.process(x, on); if (on) x += (y - x) * clamp(p.pcMix, 0, 1) * W.pc; }
+
+      // --- octave pedal: sub + upper octave, tone filters the added octaves only
+      if (W.oc > 1e-4) {
+        if (!this.ocWas) { this.oc.reset(); this.ocWas = true; }
+        this.sOcS += (p.ocSub * 2.2 - this.sOcS) * sm; this.sOcU += (p.ocUp - this.sOcU) * sm; this.sOcD += (p.ocDry - this.sOcD) * sm;
+        this.oc.process(x);
+        const y = x * this.sOcD + this.ocLp.process(this.oc.down * this.sOcS + this.oc.up * this.sOcU);
+        x += (y - x) * W.oc;
+      } else this.ocWas = false;
 
       // --- wah: resonant band-pass swept 380 Hz .. 2.4 kHz by the playing (auto), an LFO (sweep) or the treadle (foot)
       const aw = Math.abs(x);
@@ -1251,4 +1305,4 @@ if (typeof registerProcessor === 'function') {
   }
   registerProcessor('guitar-engine', GuitarEngineProcessor);
 }
-if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector, Studio, DrumKit, swungStep, Sampler, Synth };
+if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector, Octaver, Studio, DrumKit, swungStep, Sampler, Synth };
