@@ -63,7 +63,7 @@ const MODULES = [
     { k: 'wahSens', label: 'Sens', ...pct }, { k: 'wahRate', label: 'Rate', ...pct }, { k: 'wahQ', label: 'Peak', ...pct }] },
   { id: 'amp', name: 'Cortex', sub: 'amplifier · output', toggle: 'ampOn', fsLabel: 'Amp power',
     toggle2: { k: 'monitor', label: 'Live signal' }, cabSel: true,
-    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload'], hint: ['clean', 'crunch', 'lead'] }, cols: 4, controls: [
+    chan: { k: 'ampModel', options: ['Calm', 'Excited', 'Overload', 'NAM'], hint: ['clean', 'crunch', 'lead', 'neural amp capture'] }, cols: 4, controls: [
     { k: 'ampGain', label: 'Gain', ...pct }, { k: 'bass', label: 'Bass', ...db(-12, 12) }, { k: 'mid', label: 'Mid', ...db(-12, 12) },
     { k: 'treble', label: 'Treble', ...db(-12, 12) }, { k: 'presence', label: 'Presence', ...db(-12, 12) }, { k: 'ampVolume', label: 'Volume', ...pct },
     { k: 'master', label: 'Master', ...db(-24, 6) }] },
@@ -111,6 +111,7 @@ function applyTheme(t) {
     m.$.fs.textContent = o.fs || m.fsLabel || 'Engage';
     if (m.$.fs2) m.$.fs2.textContent = o.fs2 || m.toggle2.label;
     for (const c of m.controls) if (c.$kl) c.$kl.textContent = (o.k && o.k[c.k]) || c.label;
+    if (m.id === 'amp' && window.NamUI) NamUI.label();
   }
   LOOP_LABEL.empty = T.loop; if (typeof updateLooper === 'function' && $('lLabel')) updateLooper(loopInfo);
   document.querySelectorAll('[data-pick-theme]').forEach((b) => b.classList.toggle('sel', b.dataset.pickTheme === theme));
@@ -309,7 +310,8 @@ function buildBoard() {
       const row = el('div', 'chan');
       const btns = m.chan.options.map((name, i) => {
         const b = el('button', '', name); b.title = m.chan.hint[i];
-        b.addEventListener('click', () => { setParam(m.chan.k, i); apply(i); });
+        b.addEventListener('click', () => { const again = isAmp && i === 3 && (params.ampModel | 0) === 3; setParam(m.chan.k, i); apply(i); if (isAmp && window.NamUI) NamUI.changed(again); });
+        if (isAmp && i === 3) { b.id = 'namChan'; b.hidden = true; }   // shown by nam.js when the app can run it
         row.appendChild(b); return b;
       });
       const apply = (v) => { btns.forEach((b, i) => b.classList.toggle('sel', i === (v | 0))); updateWahEnabled(); };
@@ -427,6 +429,7 @@ function loadPreset(key) {
   send({ type: 'params', params: t });
   store.set('gfx.params', params); store.set('gfx.lastPreset', key);
   refreshUI();
+  if (window.NamUI) { const u = key.startsWith('u:') && userPresets[key.slice(2)]; if (u && typeof u._nam === 'string') NamUI.select(u._nam); NamUI.changed(false); }
   if (enforceFree()) toast('Pro pedals in this preset were switched off (free version)', 3500);
 }
 function savePreset() {
@@ -434,7 +437,8 @@ function savePreset() {
   const name = prompt('Preset name', cur.startsWith('u:') ? cur.slice(2) : '');
   if (!name) return;
   if (!isPro() && !(name.trim().slice(0, 40) in userPresets) && Object.keys(userPresets).length >= FREE_PRESETS) { openUpgrade(`The free version keeps ${FREE_PRESETS} of your own presets`); return; }
-  userPresets[name.trim().slice(0, 40)] = toneOf(params);
+  const up = userPresets[name.trim().slice(0, 40)] = toneOf(params);
+  if ((params.ampModel | 0) === 3 && window.NamUI) up._nam = NamUI.current;   // remember which capture
   store.set('gfx.presets', userPresets);
   fillPresetSelect('u:' + name.trim().slice(0, 40)); toast('Preset saved');
 }
@@ -841,7 +845,7 @@ function showLatency() {
   $('latency').textContent = ms ? ms + ' ms' : 'n/a';
 }
 async function listDevices() {
-  if (NATIVE) { $('selDevice').innerHTML = '<option>Phone input (uses the headset mic when plugged in)</option>'; return; }
+  if (NATIVE) { $('selDevice').innerHTML = '<option>Headphone jack or USB audio (never the phone\'s own mic)</option>'; return; }
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
   const sel = $('selDevice'); sel.innerHTML = '';
   const current = stream?.getAudioTracks()[0]?.getSettings().deviceId;

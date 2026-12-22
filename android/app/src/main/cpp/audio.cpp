@@ -425,4 +425,26 @@ JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_drumLoaded(JNIEnv*,
   return g.engine && g.engine->st.drumsLoaded() ? JNI_TRUE : JNI_FALSE;
 }
 
+// loads a .nam capture; returns "" or what went wrong.  Runs on a background thread: the slow part is done unlocked.
+JNIEXPORT jstring JNICALL Java_com_brainjar_fx_NativeEngine_namLoad(JNIEnv* env, jclass, jstring path, jboolean light) {
+  const std::string p = jstr(env, path);
+  double fs;
+  { std::lock_guard<std::mutex> lk(gLock); if (!g.engine) g.engine.reset(new gfx::Engine(48000)); fs = g.engine->sampleRate(); }
+  std::string err;
+  try {
+    auto m = gfx::loadNeuralAmp(p, fs, light);
+    std::lock_guard<std::mutex> lk(gLock);
+    if (!g.engine || g.engine->sampleRate() != fs) err = "retry"; else g.engine->setNeural(std::move(m));
+  } catch (const std::exception& e) { LOGE("nam: %s", e.what()); err = "unusable"; } catch (...) { err = "unusable"; }
+  return env->NewStringUTF(err.c_str());
+}
+
+// [loaded, load %, can go light, capture sample rate]
+JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_namInfo(JNIEnv* env, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  float v[4] = {0, 0, 0, 0};
+  if (g.engine && g.engine->neural()) { auto* n = g.engine->neural(); v[0] = 1; v[1] = n->load.load() * 100; v[2] = n->canSlim() ? 1.f : 0.f; v[3] = (float)n->modelRate; }
+  jfloatArray a = env->NewFloatArray(4); env->SetFloatArrayRegion(a, 0, 4, v); return a;
+}
+
 }  // extern "C"

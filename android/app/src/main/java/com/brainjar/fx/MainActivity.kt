@@ -40,8 +40,28 @@ import java.util.Locale
  * WebView. Audio does NOT go through the WebView: the page talks to the native Oboe engine through
  * the `NativeAudio` JavaScript bridge below.
  */
+private const val PICK_NAM = 71
+private const val PICK_WEB = 72
+
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private val namLib by lazy { NamLibrary(this) { o -> web.post { web.evaluateJavascript("window.onNam && window.onNam($o)", null) } } }
+    private var webFile: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private fun pickFile(code: Int, many: Boolean) = try {
+        @Suppress("DEPRECATION")
+        startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, many), code); true
+    } catch (e: Exception) { false }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val clip = data?.clipData
+        val uris = if (resultCode != RESULT_OK) emptyList() else if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data?.data)
+        when (requestCode) {
+            PICK_NAM -> if (uris.isNotEmpty()) namLib.import(uris)
+            PICK_WEB -> { webFile?.onReceiveValue(uris.toTypedArray()); webFile = null }
+        }
+    }
     private val kbSamples by lazy { KbSamples(this) { i, ok -> web.post { web.evaluateJavascript("window.onKbLoaded && window.onKbLoaded($i, $ok)", null) } } }
     private var wantAudio = false
     private lateinit var billing: Billing
@@ -94,6 +114,14 @@ class MainActivity : Activity() {
                 val u = request.url
                 if (u.host == "appassets.androidplatform.net") return false
                 return try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u)); true } catch (e: Exception) { true }
+            }
+        }
+        // without this the page's name / confirm boxes and file inputs silently do nothing
+        web.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onShowFileChooser(v: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, p: FileChooserParams): Boolean {
+                webFile?.onReceiveValue(null); webFile = cb
+                if (!pickFile(PICK_WEB, false)) { webFile = null; return false }
+                return true
             }
         }
         billing = Billing(this) { state ->
@@ -268,6 +296,12 @@ class MainActivity : Activity() {
             return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
         }
         // ---- studio (multitrack + drums)
+        // ---- Neural Amp Modeler captures
+        @JavascriptInterface fun namList(): String = namLib.list()
+        @JavascriptInterface fun namImport() { web.post { pickFile(PICK_NAM, true) } }
+        @JavascriptInterface fun namLoad(name: String, light: Boolean) = namLib.load(name, light)
+        @JavascriptInterface fun namDelete(name: String): Boolean = namLib.delete(name)
+        @JavascriptInterface fun namInfo(): String = NativeEngine.namInfo().let { JSONObject().put("loaded", it[0] > 0).put("load", it[1].toDouble()).put("slim", it[2] > 0).put("rate", it[3].toDouble()).toString() }
         /** keyboard: load a sound's recorded notes in the background (onKbLoaded(i, ok) when ready) */
         @JavascriptInterface fun kbPrepare(sound: Int) = kbSamples.prepare(sound)
         @JavascriptInterface fun kbLoaded(sound: Int): Boolean = kbSamples.loaded(sound)

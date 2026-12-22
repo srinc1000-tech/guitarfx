@@ -882,7 +882,7 @@ class GuitarEngineCore {
   updateParams(changes) {
     Object.assign(this.p, changes);
     const p = this.p, fs = this.fs;
-    const m = AMP_MODELS[clamp(p.ampModel | 0, 0, 2)];
+    const m = AMP_MODELS[(p.ampModel | 0) === 3 ? 1 : clamp(p.ampModel | 0, 0, 2)];
 
     this.tIn = dbToLin(p.inputGain);
     this.gThr = dbToLin(p.gateThresh);

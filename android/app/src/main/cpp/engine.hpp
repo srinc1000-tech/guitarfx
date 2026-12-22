@@ -287,6 +287,7 @@ struct SpscRing {
 }  // namespace gfx
 #include "studio.hpp"
 #include "octaver.hpp"
+#include "neural.hpp"
 #include "synth.hpp"
 #include "sampler.hpp"
 namespace gfx {
@@ -377,6 +378,7 @@ class Engine {
     if (v != seenVersion) { seenVersion = v; for (int i = 0; i < P_COUNT; i++) p[i] = pending[i].load(std::memory_order_relaxed); updateParams(); }
     int c; while (cmds.pop(c)) handleCommand(c);
     st.beginBlock();
+    NeuralAmp* const nam = namA.load(std::memory_order_acquire);
 
     const double sm = smooth, wc = wCoef;
     const double tgt[13] = { p[P_gateOn] ? 1.0 : 0.0, p[P_driveOn] ? 1.0 : 0.0, p[P_ampOn] ? 1.0 : 0.0, p[P_cabOn] ? 1.0 : 0.0,
@@ -460,10 +462,15 @@ class Engine {
       }
       // amp
       if (Wamp > 1e-4) {
-        double y = ampHp.process(x) * sPre * 3;
-        y = ampStage1.process(y);
-        y = ampInterHp.process(ampInter.process(y));
-        if (mix2 > 0) y = ampStage2.process(y * tStage2);
+        double y = 0;
+        wNam += ((nam ? tNam : 0) - wNam) * wc; sNamIn += (tNamIn - sNamIn) * sm;
+        if (wNam < 0.9999) {
+          y = ampHp.process(x) * sPre * 3;
+          y = ampStage1.process(y);
+          y = ampInterHp.process(ampInter.process(y));
+          if (mix2 > 0) y = ampStage2.process(y * tStage2);
+        }
+        if (nam && wNam > 1e-4) y += (nam->tick((float)(x * sNamIn)) * nam->gain - y) * wNam;
         y = toneP.process(toneT.process(toneM.process(toneB.process(y))));
         y *= sAmpVol;
         x += (y - x) * Wamp;
@@ -592,6 +599,10 @@ class Engine {
 
  public:
   Studio st;
+  // neural amp (channel 4). UI thread: swap in a new capture, then free the old one once no callback can hold it
+  void setNeural(std::unique_ptr<NeuralAmp> n) { NeuralAmp* old = namA.exchange(n.release()); if (old) { st.waitCallbacks(); delete old; } }
+  NeuralAmp* neural() const { return namA.load(); }
+  ~Engine() { delete namA.load(); }
   Sampler kb;
   // keyboard note: CMD_KB_NOTE + note * 128 + velocity (0 = off); CMD_KB_ALLOFF releases every key
   static constexpr int CMD_KB_NOTE = 0x10000, CMD_KB_ALLOFF = 0x20000;
@@ -616,6 +627,7 @@ class Engine {
   Biquad cab[7];
   PitchCorrector pc;
   Octaver oc;
+  std::atomic<NeuralAmp*> namA{nullptr}; double wNam = 0, tNam = 0, sNamIn = 1, tNamIn = 1;
   double swEf = 0, swEs = 0, swG = 1, swTh = 0.003, swInc = 0.0001, swFRel = 0, swSC = 0; long swHold = 0, swHoldN = 1920;
   double wahIc1 = 0, wahIc2 = 0, wahEnv = 0, wahPhase = 0, wahU = 0.5, wahAtk = 0, wahRel = 0, wahSm = 0, wahInc = 0, wahK = 0.1, wahSensMul = 1;
   DelayLine flLine; double flPhase = 0, flInc = 0, flFb = 0;
@@ -641,7 +653,7 @@ class Engine {
   double barLen() const { return beatLen * clampd((double)((int)p[P_beatsPerBar]), 1, 12); }
 
   void updateParams() {
-    const AmpModel& m = AMP_MODELS[(int)clampd((double)((int)p[P_ampModel]), 0, 2)];
+    const AmpModel& m = AMP_MODELS[(int)p[P_ampModel] == 3 ? 1 : (int)clampd((double)((int)p[P_ampModel]), 0, 2)];
     tIn = dbToLin(p[P_inputGain]);
     gThr = dbToLin(p[P_gateThresh]);
     drHp.set(Bq::HP, fs, 180, 0.7);
@@ -653,6 +665,7 @@ class Engine {
     ampHp.set(Bq::HP, fs, m.lead ? 120 : 80, 0.7);
     ampInter.set(Bq::LP, fs, 6500, 0.7);
     ampInterHp.set(Bq::HP, fs, 60, 0.7);
+    tNam = (int)p[P_ampModel] == 3 ? 1 : 0; tNamIn = dbToLin(36 * (p[P_ampGain] - 0.5));
     tPre = dbToLin(m.preMax * p[P_ampGain]);
     tStage2 = dbToLin(m.stage2);
     mix2 = m.mix2;

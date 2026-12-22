@@ -171,9 +171,23 @@
     <h3>About</h3>
     <p class="dim small">Bismuth crystal animation: made by the app's creator with Google Gemini.<br>Hologram brain: shape from the MNI ICBM152 average brain. Copyright (C) 1993&ndash;2009 Louis Collins, McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University. Permission to use, copy, modify, and distribute this software and its documentation for any purpose and without fee is hereby granted, provided that the above copyright notice appear in all copies.<br>Michroma font: SIL Open Font License.</p>
   </section>
-  <section class="dim small"><span id="verLine" class="verline">Loboto-Tone</span> · <a href="https://srinc1000-tech.github.io/guitarfx/privacy.html" target="_blank" rel="noopener" class="privlink">Privacy policy</a><br>Drum sounds: Virtuosity Drums (public domain, CC0), played by Austin McMahon<br>Keyboard sounds: Fluid R3 GM SoundFont by Frank Wen, rendered by Benjamin Gleitzman, used under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener" class="privlink">CC BY 3.0</a></section>
+  <section class="dim small"><span id="verLine" class="verline">Loboto-Tone</span> · <a href="https://srinc1000-tech.github.io/guitarfx/privacy.html" target="_blank" rel="noopener" class="privlink">Privacy policy</a><br>Drum sounds: Virtuosity Drums (public domain, CC0), played by Austin McMahon<br>Neural amp: Neural Amp Modeler by Steven Atkinson (MIT license), Eigen (MPL2)<br>Keyboard sounds: Fluid R3 GM SoundFont by Frank Wen, rendered by Benjamin Gleitzman, used under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener" class="privlink">CC BY 3.0</a></section>
   <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
 </aside>
+
+<!-- neural amp captures -->
+<div class="overlay footscreen" id="namScreen" hidden>
+  <div class="fsbox">
+    <div class="fshead">
+      <button id="namBack" class="tb icon" aria-label="Back">‹</button>
+      <div class="fstitle">Neural amp</div>
+      <button id="namImport">Add .nam files</button>
+    </div>
+    <div class="namstat"><span id="namStatus" class="small"></span><span class="namq" id="namQ"><button data-q="0">Full</button><button data-q="1">Light</button></span></div>
+    <div id="namList" class="footlist"></div>
+    <p class="dim small fsnote">Captures are recordings of how a real amp behaves. Thousands are free to download at <a href="https://www.tone3000.com" target="_blank" rel="noopener" class="privlink">tone3000.com</a>: get a .nam file or a .zip, then tap Add. If a capture is of the amp only, turn on a CAB on the amp; if it includes the speaker, leave it off.</p>
+  </div>
+</div>
 
 <!-- pedal functions screen -->
 <div class="overlay footscreen" id="footScreen" hidden>
@@ -253,5 +267,6 @@
 <script src="holo.js"></script>
 <script src="app.js"></script>
 <script src="studio.js"></script>
+<script src="nam.js"></script>
 </body>
 </html>

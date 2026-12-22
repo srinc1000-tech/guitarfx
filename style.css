@@ -857,3 +857,16 @@ body[data-theme="bismuth"] .pedal.octave { --iri2: linear-gradient(180deg, #ff9d
 /* waves travel by exactly one period */
 .pedal.octave.on .pdeco .mov2 { animation-name: wv80; } .pedal.octave.on .pdeco .mov { animation-name: wv20; }
 @keyframes wv80 { to { transform: translateX(-80px); } } @keyframes wv20 { to { transform: translateX(-20px); } }
+
+/* neural amp */
+.namstat { display: flex; align-items: center; gap: 10px; padding: 6px 2px; } .namstat #namStatus { flex: 1; }
+.namq button { padding: 5px 12px; font-size: 12px; } .namq button.sel { border-color: var(--fluid); color: var(--fluid); }
+.namq[hidden] { display: none; }
+.namrow { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.namrow.cur { border-color: var(--fluid); box-shadow: 0 0 8px rgba(52,240,200,0.25); }
+.namrow .nm { flex: 1; min-width: 0; text-align: left; background: none; border: 0; box-shadow: none; padding: 2px 0; }
+.namrow .nm b, .namrow .nm span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.namrow .nm span { font-size: 11px; color: var(--dim); font-weight: 400; }
+.namrow .del { padding: 4px 9px; color: #ff8a9b; }
+.pedal.amp .psub.nam { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; max-width: 290px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#namChan[hidden] { display: none; }
