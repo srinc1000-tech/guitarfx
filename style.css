@@ -839,3 +839,12 @@ body[data-theme="brain"] .propedal .lockcover b { font-size: 16px; padding: 8px 
 body[data-theme="brain"] .propedal > :not(.lockcover):not(.pdeco) { filter: saturate(0.75) brightness(0.82); }
 body[data-theme="brain"] .propedal > .pdeco { filter: saturate(0.6) brightness(0.7); }
 body.pro[data-theme="brain"] .propedal > * { filter: none !important; }
+
+/* drum beat row under the metronome */
+.jamrow select { flex: 1 1 84px; min-width: 0; font-family: var(--mono); font-size: 12px; padding: 6px 4px; color: var(--fluid); }
+.jamrow input[type=range] { flex: 0 1 50px; width: 50px; min-width: 0; }
+.jamrow .sw input:checked + span { background: var(--fluid); }
+@media (orientation: landscape) and (max-height: 460px) {
+  .side { gap: 5px; } .side .looper { gap: 4px; } .metro { gap: 5px; padding-top: 5px; }
+  .stage:not(.collapsed) .ringwrap { width: 98px; height: 98px; } .stage:not(.collapsed) .lbtns button { width: 36px; height: 36px; }
+}

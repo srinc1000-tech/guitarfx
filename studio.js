@@ -468,7 +468,11 @@ function onMeter(st, m) {
   if (m && m.latencyMs && Math.abs(Math.round(m.latencyMs) - autoLat) > 2) { autoLat = Math.round(m.latencyMs); if (S.latAuto) setParam('stLat', autoLat); }
   const prev = state.st;
   state.st = st.state; state.pos = st.pos; state.lens = st.lens; state.undo = !!st.undo; state.recT = st.recT; state.dirty = st.dirty; state.max = st.max;
-  if (!open) { state.prevSt = state.st; return; }
+  if (!open) {
+    state.prevSt = state.st;
+    if (jam && state.st === 0 && performance.now() - jamT > 1500) jamStop();   // the audio was restarted
+    return;
+  }
   if (prev === 2 && state.st !== 2) {   // a take just finished
     const t = S.arm; refreshPeaks(t, true).then(() => { layout(); });
     scheduleSave();
@@ -624,10 +628,11 @@ window.addEventListener('resize', () => setTimeout(layout, 60));
 // ------------------------------------------------------------------ open / close
 let loadedOnce = false;
 async function openStudio() {
+  jamStop();
   open = true; root.hidden = false;
   buildHeads(); renderHeads(); layout();
   if (!ctx) { toast('Power up first (top-right button) to record and play', 3500); return; }
-  sr = ctx.sampleRate;
+  sr = ctx.sampleRate; kbPrepare(DRUMS);
   if (!NATIVE) autoLat = Math.round(((ctx.baseLatency || 0.01) + (ctx.outputLatency || 0.02)) * 1000 + 12);
   if (!loadedOnce) {
     loadedOnce = true;
@@ -649,9 +654,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && ope
 
 // ------------------------------------------------------------------ keyboards
 const KB_SOUNDS = ['Piano', 'Organ', 'E-piano', 'Synth', 'Bass', 'Strings'], KB_FREE = 1;
-const KB_KEYS = ['piano', 'organ', 'epiano', 'synth', 'bass', 'strings'];
+const KB_KEYS = ['piano', 'organ', 'epiano', 'synth', 'bass', 'strings', 'drums'], DRUMS = 6;   // 6 = the recorded drum kit
 // recorded instrument notes (Fluid R3 GM, CC BY 3.0); the synth plays until a sound has loaded
-const kbState = [0, 0, 0, 0, 0, 0];   // 0 not loaded, 1 loading, 2 ready
+const kbState = [0, 0, 0, 0, 0, 0, 0];   // 0 not loaded, 1 loading, 2 ready
 let kbCtx = null;
 window.onKbLoaded = (i, ok) => { kbState[i] = ok ? 2 : 0; if (kbOpen) renderKbSounds(); };
 // decode at the files' own rate (older Safari only has the callback form)
@@ -675,7 +680,7 @@ function alignShift(data, fp, at) {
   return bs;
 }
 async function kbPrepare(i) {
-  if (!ctx || i < 0 || i > 5) return;
+  if (!ctx || i < 0 || i > DRUMS) return;
   if (NATIVE) {
     if (!NativeAudio.kbPrepare) return;
     if (NativeAudio.kbLoaded(i)) { kbState[i] = 2; return; }
@@ -698,7 +703,7 @@ async function kbPrepare(i) {
     const data = new Float32Array(buf.getChannelData(0));
     const shift = alignShift(data, idx.fp, idx.fpAt);
     const notes = idx.notes.map((n) => ({ ...n, s: n.s + shift }));
-    send({ type: 'kbLoad', i, data, sr: buf.sampleRate, notes }, [data.buffer]);
+    send({ type: i === DRUMS ? 'drumLoad' : 'kbLoad', i, data, sr: buf.sampleRate, notes }, [data.buffer]);
     kbState[i] = 2;
   } catch (e) { kbState[i] = 0; }
   if (kbOpen) renderKbSounds();
@@ -799,7 +804,44 @@ function midiNote(n, vel) {
   const k = kbOpen && q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.toggle('down', vel > 0);
 }
 
+// ------------------------------------------------------------------ jam beat on the pedal screen
+// A ready-made beat (three bars + a fill, looping) to play along with; it keeps time with the looper.
+let jam = false, jamT = 0;
+const jamSel = q('jamStyle'), jamVol = q('jamVol'), jamChk = q('jamOn');
+for (const name of Object.keys(BEATS)) { const o = document.createElement('option'); o.value = o.textContent = name; jamSel.appendChild(o); }
+jamSel.value = BEATS[store.get('gfx.jamStyle', 'Rock')] ? store.get('gfx.jamStyle', 'Rock') : 'Rock';
+jamVol.value = store.get('gfx.jamVol', 0.7);
+const loopEmpty = () => !document.getElementById('looper') || document.getElementById('looper').classList.contains('empty');
+function jamSend() {
+  const b = BEATS[jamSel.value];
+  setParam('swing', b.swing); setParam('swingMode', b.mode); setParam('drVol', +jamVol.value);
+  BE.drums(buildPatterns(jamSel.value), [0, 0, 0, 1]);
+}
+function jamStart() {
+  if (jam) return;
+  if (!ensureAudio()) { jamChk.checked = false; return; }
+  kbPrepare(DRUMS);
+  jam = true; jamT = performance.now(); jamChk.checked = true; root.classList.add('jam');
+  if (state.st !== 0) BE.cmd('stop');
+  jamSend(); setParam('drAud', 5); BE.cmd('seek', 0); BE.cmd('play');
+}
+function jamStop() {
+  jamChk.checked = false; setParam('drAud', 0);
+  if (!jam) return;
+  jam = false; root.classList.remove('jam');
+  if (ctx) { BE.cmd('stop'); BE.cmd('seek', 0); pushAll(); }   // give the drum machine back to the song
+  if (!params.metroOn && typeof setBeat === 'function') setBeat(-1);
+}
+jamChk.addEventListener('change', () => (jamChk.checked ? jamStart() : jamStop()));
+jamSel.addEventListener('change', () => {
+  store.set('gfx.jamStyle', jamSel.value);
+  if (loopEmpty()) setBpm(BEATS[jamSel.value].bpm);   // a recorded loop keeps its tempo
+  if (jam) jamSend();
+});
+jamVol.addEventListener('input', () => { store.set('gfx.jamVol', +jamVol.value); if (jam) setParam('drVol', +jamVol.value); });
+
 window.StudioUI = {
+  get jamOn() { return jam; }, jamToggle() { if (open) { play(); return; } if (jam) jamStop(); else jamStart(); },
   open: openStudio, close, onMeter, onMsg, get isOpen() { return open; },
   midiNote, get keysOpen() { return kbOpen; },
   foot(action) { if (!open) openStudio(); if (action === 'rec') rec(); else play(); },

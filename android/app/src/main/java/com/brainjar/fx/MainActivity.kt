@@ -270,7 +270,7 @@ class MainActivity : Activity() {
         // ---- studio (multitrack + drums)
         /** keyboard: load a sound's recorded notes in the background (onKbLoaded(i, ok) when ready) */
         @JavascriptInterface fun kbPrepare(sound: Int) = kbSamples.prepare(sound)
-        @JavascriptInterface fun kbLoaded(sound: Int): Boolean = NativeEngine.kbLoaded(sound)
+        @JavascriptInterface fun kbLoaded(sound: Int): Boolean = kbSamples.loaded(sound)
         /** keyboard synth: velocity 0 = key released */
         @JavascriptInterface fun kbNote(note: Int, vel: Int) = NativeEngine.command(0x10000 + (note and 127) * 128 + (vel and 127))
         @JavascriptInterface fun kbAllOff() = NativeEngine.command(0x20000)

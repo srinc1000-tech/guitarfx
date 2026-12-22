@@ -530,6 +530,7 @@ const FOOT_FIXED = [
   ['loop', 'Looper: record / play / overdub'], ['loopStop', 'Looper: stop / play'], ['loopUndo', 'Looper: undo'],
   ['loopClear', 'Looper: clear'], ['presetNext', 'Next preset'], ['presetPrev', 'Previous preset'],
   ['tuner', 'Tuner on / off'], ['tap', 'Tap tempo'], ['metro', 'Metronome on / off'], ['rec', 'Record a take'],
+  ['drums', 'Drum beat on / off'],
   ['studioRec', 'Studio: record / punch in-out'], ['studioPlay', 'Studio: play / stop'],
 ];
 const footActions = () => [...FOOT_FIXED, ...MODULES.map((m) => ['pedal:' + m.id, (m.$ ? m.$.name.textContent : m.name) + ' on / off'])];
@@ -586,6 +587,7 @@ function runFoot(a) {
     case 'tap': $('btnTap').click(); break;
     case 'metro': { const c = $('metroOn'); c.checked = !c.checked; c.dispatchEvent(new Event('change')); flash('Metronome ' + (c.checked ? 'on' : 'off')); break; }
     case 'rec': $('btnRec').click(); break;
+    case 'drums': if (window.StudioUI) { StudioUI.jamToggle(); flash('Drums ' + (StudioUI.jamOn ? 'on' : 'off')); } break;
     case 'studioRec': if (window.StudioUI) StudioUI.foot('rec'); break;
     case 'studioPlay': if (window.StudioUI) StudioUI.foot('play'); break;
   }
@@ -956,7 +958,7 @@ function onMeter(m) {
   const root = document.documentElement.style;
   root.setProperty('--lvl', Math.min(1, toPct(m.inPeak) / 100).toFixed(2));
   root.setProperty('--gate', m.gate > 0.5 ? '1' : '0');
-  if (params.metroOn) setBeat(m.beat);
+  if (params.metroOn || (window.StudioUI && StudioUI.jamOn)) setBeat(m.beat);
   updateLooper(m.loop);
   if (m.st && window.StudioUI) StudioUI.onMeter(m.st, m);
 }
@@ -1165,7 +1167,7 @@ function init() {
   $('btnDelPreset').addEventListener('click', deletePreset);
   $('btnExportPreset').addEventListener('click', exportPresets);
   $('fileImport').addEventListener('change', (e) => { if (e.target.files[0]) importPresets(e.target.files[0]); e.target.value = ''; });
-  $('metroOn').addEventListener('change', (e) => { setParam('metroOn', e.target.checked); if (!e.target.checked) setBeat(-1); });
+  $('metroOn').addEventListener('change', (e) => { setParam('metroOn', e.target.checked); if (!e.target.checked && !(window.StudioUI && StudioUI.jamOn)) setBeat(-1); });
   $('loopSync').addEventListener('change', (e) => setParam('loopSync', e.target.checked));
   $('bpmDown').addEventListener('click', () => setBpm(params.bpm - 1));
   $('bpmUp').addEventListener('click', () => setBpm(params.bpm + 1));

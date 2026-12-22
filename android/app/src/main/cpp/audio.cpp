@@ -406,4 +406,23 @@ JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoaded(JNIEnv*, j
   return g.engine && g.engine->kb.loaded(i) ? JNI_TRUE : JNI_FALSE;
 }
 
+// recorded drum hits: pcm + flat [drum, strength, start, length, 0, ...]
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_drumLoad(JNIEnv* env, jclass, jshortArray pcm, jint sr, jintArray hits) {
+  const int n = env->GetArrayLength(pcm), k = env->GetArrayLength(hits);
+  std::vector<int16_t> d((size_t)n);
+  env->GetShortArrayRegion(pcm, 0, n, (jshort*)d.data());
+  std::vector<jint> raw((size_t)k);
+  env->GetIntArrayRegion(hits, 0, k, raw.data());
+  std::vector<gfx::DrumHit> hs;
+  for (int j = 0; j + 4 < k; j += 5) hs.push_back({raw[j], raw[j + 1], raw[j + 2], raw[j + 3]});
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) g.engine.reset(new gfx::Engine(48000));
+  return g.engine->st.loadDrums(std::move(d), (double)sr, hs) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_drumLoaded(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return g.engine && g.engine->st.drumsLoaded() ? JNI_TRUE : JNI_FALSE;
+}
+
 }  // extern "C"

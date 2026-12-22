@@ -10,18 +10,23 @@ import java.io.File
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
+private const val DRUMS = 6
+
 /**
  * Keyboard instrument samples. Each sound is one Ogg Vorbis file of recorded notes (Fluid R3 GM, CC BY 3.0)
  * plus a JSON index. Decoded on a background thread the first time the sound is used, then handed to the engine.
  */
 class KbSamples(private val ctx: Context, private val done: (Int, Boolean) -> Unit) {
-    private val keys = arrayOf("piano", "organ", "epiano", "synth", "bass", "strings")
+    private val keys = arrayOf("piano", "organ", "epiano", "synth", "bass", "strings", "drums")
     private val pool = Executors.newSingleThreadExecutor()
     private val busy = BooleanArray(keys.size)
 
+    /** sounds 0-5 are the keyboard instruments, 6 is the drum kit */
+    fun loaded(i: Int): Boolean = if (i == DRUMS) NativeEngine.drumLoaded() else NativeEngine.kbLoaded(i)
+
     fun prepare(i: Int) {
         if (i !in keys.indices) return
-        if (NativeEngine.kbLoaded(i)) { done(i, true); return }
+        if (loaded(i)) { done(i, true); return }
         synchronized(busy) { if (busy[i]) return; busy[i] = true }
         pool.execute {
             val ok = try { load(i) } catch (t: Throwable) { false }
@@ -31,11 +36,14 @@ class KbSamples(private val ctx: Context, private val done: (Int, Boolean) -> Un
     }
 
     private fun load(i: Int): Boolean {
-        if (NativeEngine.kbLoaded(i)) return true
+        if (loaded(i)) return true
         val key = keys[i]
         val index = JSONObject(ctx.assets.open("www/samples/$key.json").bufferedReader().readText())
         // MediaExtractor needs a seekable file, so copy the asset out once
-        val ogg = File(ctx.cacheDir, "kb-$key.ogg")
+        val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        val ogg = File(ctx.cacheDir, "kb-$key-$stamp.ogg")
+        // drop copies left by earlier app versions: their note positions differ
+        ctx.cacheDir.listFiles()?.forEach { if (it.name.startsWith("kb-$key") && it.name != ogg.name) it.delete() }
         if (!ogg.exists() || ogg.length() == 0L) ctx.assets.open("www/samples/$key.ogg").use { input -> ogg.outputStream().use { input.copyTo(it) } }
         val (pcm, sr) = decode(ogg.absolutePath, index.optInt("len", 0))
         // line the decoded audio up with the index: find the first note's fingerprint (decoders may add or drop a few samples)
@@ -44,10 +52,15 @@ class KbSamples(private val ctx: Context, private val done: (Int, Boolean) -> Un
         val flat = IntArray(notes.length() * 5)
         for (k in 0 until notes.length()) {
             val n = notes.getJSONObject(k)
+            if (i == DRUMS) {
+                flat[k * 5] = n.getInt("i"); flat[k * 5 + 1] = n.getInt("v"); flat[k * 5 + 2] = n.getInt("s") + shift; flat[k * 5 + 3] = n.getInt("n")
+                continue
+            }
             flat[k * 5] = n.getInt("m"); flat[k * 5 + 1] = n.getInt("s") + shift; flat[k * 5 + 2] = n.getInt("n")
             flat[k * 5 + 3] = n.getInt("ls"); flat[k * 5 + 4] = n.getInt("le")
         }
-        return NativeEngine.kbLoad(i, pcm, sr, flat) || NativeEngine.kbLoaded(i)
+        if (i == DRUMS) return NativeEngine.drumLoad(pcm, sr, flat) || loaded(i)
+        return NativeEngine.kbLoad(i, pcm, sr, flat) || loaded(i)
     }
 
     private fun alignShift(d: ShortArray, fpJ: org.json.JSONArray?, at: Int): Int {

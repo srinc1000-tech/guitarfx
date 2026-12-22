@@ -504,6 +504,7 @@ class Engine {
         else if (recLen >= maxLoop) finishFirstTake(false);
       } else if (st == L_PLAY || st == L_ODUB) {
         const int pos = lPos;
+        if (pos == 0 && loopBars > 0 && p[P_loopSync] != 0) this->st.jamSnap();
         for (int k = 0; k < nLayers; k++) loopOut += layerPtr(layerIdx[k])[pos];
         if (st == L_ODUB) curLayer[pos] = (float)(curLayer[pos] + x);
         lPos = pos + 1 >= lLen ? 0 : pos + 1;
@@ -525,7 +526,8 @@ class Engine {
       lvlBass += (bl * bl - lvlBass) * lvlCoef; lvlHigh += (hh * hh - lvlHigh) * lvlCoef;
 
       // metronome
-      if (p[P_metroOn] != 0 || (stOn && stPos < 0)) {
+      const bool jam = this->st.jamming();
+      if (p[P_metroOn] != 0 || jam || (stOn && stPos < 0)) {
         double beatPos;
         if (stOn) beatPos = (double)stPos / beatLen;
         else if (syncing() && loopBars > 0 && (st == L_PLAY || st == L_ODUB)) {
@@ -535,7 +537,7 @@ class Engine {
         const int64_t b = (int64_t)std::floor(beatPos);
         if (b != mLastBeat) {
           mLastBeat = b; beat = (int)(((b % bpb) + bpb) % bpb);
-          clickEnv = 1; clickPhase = 0;
+          if (p[P_metroOn] != 0 || !jam) { clickEnv = 1; clickPhase = 0; }
           clickInc = TWO_PI * (beat == 0 ? 1600 : 1000) / fs;
         }
       } else { mSample = 0; mLastBeat = -1; }
@@ -622,7 +624,7 @@ class Engine {
   int tunerWLocal = 0;
 
   const float* layerPtr(int idx) const { return idx < 0 ? recBuf.data() : pool[idx].data(); }
-  bool syncing() const { return p[P_loopSync] != 0 && p[P_metroOn] != 0; }
+  bool syncing() const { return p[P_loopSync] != 0 && (p[P_metroOn] != 0 || this->st.jamming()); }
   double barLen() const { return beatLen * clampd((double)((int)p[P_beatsPerBar]), 1, 12); }
 
   void updateParams() {
@@ -709,7 +711,7 @@ class Engine {
     if (cmd == CMD_LOOP_MAIN) {
       if (s == L_EMPTY) {
         recLen = 0; targetLen = 0; lState = L_REC;
-        if (syncing()) { mSample = 0; mLastBeat = -1; }
+        if (syncing()) { mSample = 0; mLastBeat = -1; this->st.jamRestart(); }
       } else if (s == L_REC) finishFirstTake(false);
       else if (s == L_PLAY) startOverdub();
       else if (s == L_ODUB) endOverdub();

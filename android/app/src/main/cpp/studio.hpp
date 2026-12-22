@@ -31,7 +31,41 @@ inline double swungStep(int64_t k, double swing, int mode) {
   return (double)base + v * span;
 }
 
+constexpr int DR_VOICES = 14, DR_JAM = 5;   // aud 5: jam beat for the pedal screen, main x3 + fill
+static const double DR_SGAIN[DR_INST] = {0.7, 0.62, 0.6, 0.42, 0.42, 0.6, 0.6, 0.55};
+static const int JAM_ARR[4] = {0, 0, 0, 1};
+struct DrumHit { int i, v, s, n; };
+// recorded hits (Virtuosity Drums, CC0): published once by the UI thread, never freed while the studio lives
+struct DrumBank { std::vector<int16_t> d; double sr; std::vector<DrumHit> hits[DR_INST * 2]; };
+
 struct DrumKit {
+  struct SVoice { bool on = false; int inst = 0, base = 0, n = 0; double pos = 0, step = 1, g = 0, env = 1; bool rel = false; long age = 0; };
+  std::atomic<DrumBank*> bankA{nullptr}; const DrumBank* bank = nullptr;
+  int rr[DR_INST * 2] = {0}; long vAge = 0; double vRel = 0; SVoice sv[DR_VOICES];
+  bool playHit(int inst, double v) {
+    const int k = inst * 2 + (v >= 0.99 ? 1 : 0); const auto& list = bank->hits[k];
+    if (list.empty()) return false;
+    const DrumHit& h = list[(size_t)(rr[k]++) % list.size()];
+    for (auto& o : sv) if (o.on && (o.inst == inst || (inst == 3 && o.inst == 4))) o.rel = true;
+    SVoice* s = nullptr;
+    for (auto& o : sv) if (!o.on) { s = &o; break; }
+    if (!s) { s = &sv[0]; for (auto& o : sv) if (o.age < s->age) s = &o; }
+    s->on = true; s->inst = inst; s->base = h.s; s->n = h.n; s->pos = 0; s->step = bank->sr / fs; s->g = v * DR_SGAIN[inst] / 32768; s->env = 1; s->rel = false; s->age = ++vAge;
+    return true;
+  }
+  double sampled() {
+    double out = 0;
+    for (auto& s : sv) {
+      if (!s.on) continue;
+      if (s.rel) { s.env *= vRel; if (s.env < 1e-3) { s.on = false; continue; } }
+      const int j = (int)std::floor(s.pos); const double f = s.pos - j; const int16_t* D = bank->d.data() + s.base + j;
+      const double xm = j > 0 ? D[-1] : 0, x0 = D[0], x1 = D[1], x2 = D[2];
+      const double c = (x1 - xm) * 0.5, w = c + (x0 - x1), a = w + (x0 - x1) + (x2 - x0) * 0.5, b = w + a;
+      out += (((a * f - b) * f + c) * f + x0) * s.g * s.env;
+      s.pos += s.step; if (s.pos >= s.n - 3) s.on = false;
+    }
+    return out;
+  }
   double fs; uint32_t seed = 22222;
   double dkA, dkP, dkC, dsT, dsN, dcB, dcT, dhC, dhO, dtA, dtP, dcr;
   Biquad sHp, sLp, cHp, cLp, hHp1, hHp2, crHp;
@@ -51,6 +85,7 @@ struct DrumKit {
     crHp.set(Bq::HP, fs, 4200, 0.7);
     const double mf[6] = {205.3, 304.4, 369.6, 522.7, 540.0, 800.0};
     for (int j = 0; j < 6; j++) mInc[j] = mf[j] * 1.6 / fs;
+    vRel = d(0.012);
     c1 = (int)std::floor(0.011 * fs); c2 = (int)std::floor(0.022 * fs);
   }
   double noise() {
@@ -59,6 +94,7 @@ struct DrumKit {
     seed = x; return (double)x / 2147483648.0 - 1.0;
   }
   void trigger(int inst, double v) {
+    if (bank && playHit(inst, v)) return;
     switch (inst) {
       case 0: kA = v; kP = 1; kC = v; kPh = 0; break;
       case 1: sT = v; sN = v; sPh1 = 0; sPh2 = 0; break;
@@ -119,7 +155,8 @@ struct DrumKit {
       out += std::sin(TWO_PI * tHPh) * tHA * 0.8;
       tHA *= dtA; tHP *= dtP;
     }
-    return out * 0.7;
+    out *= 0.7;
+    return bank ? out + sampled() : out;
   }
 };
 
@@ -138,6 +175,7 @@ class Studio {
   }
   ~Studio() {
     if (!owns) return;
+    delete kit.bankA.load();
     for (int t = 0; t < ST_TRACKS; t++) std::free(buf[t].load());
     std::free(undo.load());
   }
@@ -147,6 +185,7 @@ class Studio {
   void update(const double* v8, double drVol, double drOnP, double swingP, int swingModeP, int audP, double latMs,
               int songBars, bool loopP, int muteP, int soloP, double beatLen, int bpb) {
     const double stepLen_ = beatLen / 4;
+    if (aud == DR_JAM && stepLen > 1 && stepLen_ != stepLen) pos = (int64_t)std::floor((double)pos * stepLen_ / stepLen);
     if (stepLen_ != stepLen || bpb * 4 != spb || swingP != swing || swingModeP != swingMode || audP != aud) needSync = true;
     stepLen = stepLen_; spb = bpb * 4; barLen = beatLen * bpb;
     swing = swingP; swingMode = swingModeP; aud = audP;
@@ -161,6 +200,7 @@ class Studio {
   }
   // once per callback: pick up commands, the current drum data and track pointers
   void beginBlock() {
+    kit.bank = kit.bankA.load(std::memory_order_acquire);
     dd = &drums[ddActive.load(std::memory_order_acquire)];
     for (int t = 0; t < ST_TRACKS; t++) trk[t] = buf[t].load(std::memory_order_acquire);
     undoP = undo.load(std::memory_order_acquire);
@@ -174,7 +214,7 @@ class Studio {
     if (st != 0) {
       int64_t p = pos;
       if (aud) {
-        if ((double)p >= barLen) { p = 0; needSync = true; }
+        if ((double)p >= barLen * (aud == DR_JAM ? 4 : 1)) { p = 0; needSync = true; }
       } else if (st == 1 && (double)p >= songEnd) {
         if (loop) { p = 0; needSync = true; } else { state = 0; p = startPos; needSync = true; }
       }
@@ -184,7 +224,7 @@ class Studio {
           while ((double)p >= nextT) {
             const int64_t k = nextStep, bar = (int64_t)std::floor((double)k / spb);
             const int col = (int)((k - bar * spb) % DR_STEPS);
-            const int pi = aud ? aud - 1 : (bar < dd->nArr ? dd->arr[bar] : 0);
+            const int pi = aud == DR_JAM ? JAM_ARR[bar & 3] : aud ? aud - 1 : (bar < dd->nArr ? dd->arr[bar] : 0);
             if (pi < DR_PATS) {
               const int o = pi * DR_INST * DR_STEPS + col;
               for (int inst = 0; inst < DR_INST; inst++) { const int v = dd->pat[o + inst * DR_STEPS]; if (v) kit.trigger(inst, v == 2 ? 1 : 0.7); }
@@ -225,7 +265,25 @@ class Studio {
     return out;
   }
 
+  bool jamming() const { return aud == DR_JAM && state == 1; }
+  void jamRestart() { if (jamming()) { pos = 0; needSync = true; } }
+  void jamSnap() {   // the looper is at its start: put the beat on the nearest bar line
+    if (!jamming()) return;
+    const int64_t np = (int64_t)std::floor(std::floor((double)pos / barLen + 0.5) * barLen + 0.5);
+    if (std::fabs((double)(np - pos)) > stepLen * 0.5) needSync = true;
+    pos = np;
+  }
+
   // ---------------------------------------------------------------- UI thread
+  bool drumsLoaded() const { return kit.bankA.load() != nullptr; }
+  bool loadDrums(std::vector<int16_t>&& d, double sr, const std::vector<DrumHit>& hits) {
+    if (drumsLoaded() || hits.empty()) return false;
+    auto* b = new DrumBank(); b->d = std::move(d); b->sr = sr;
+    for (const auto& h : hits)
+      if (h.i >= 0 && h.i < DR_INST && h.s >= 0 && h.n > 4 && (size_t)h.s + (size_t)h.n <= b->d.size()) b->hits[h.i * 2 + (h.v == 2 ? 1 : 0)].push_back(h);
+    kit.bankA.store(b, std::memory_order_release);
+    return true;
+  }
   struct Cmd2 { int c; int a; };
   void post(int c, int a = 0) { cmds.push(Cmd2{c, a}); }
   void alloc(int t) {
@@ -305,6 +363,7 @@ class Studio {
     r.drums[0] = drums[ddActive.load()]; r.ddActive.store(0);
     r.stepLen = stepLen; r.barLen = barLen; r.spb = spb; r.songEnd = songEnd; r.swing = swing; r.swingMode = swingMode;
     r.drOn = drOn; r.mute = mute; r.solo = solo; r.drT = drT; r.drG = drT; r.aud = 0; r.loop = false; r.L = 0;
+    r.kit.bankA.store(kit.bankA.load());   // borrowed: r does not own it
     r.beginBlock();
     r.state = 1; r.pos = 0; r.startPos = 0; r.needSync = true;
     const int n = (int)std::floor(songEnd) + (int)std::floor(2 * fs);
