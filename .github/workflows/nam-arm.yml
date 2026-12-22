@@ -1,0 +1,21 @@
+name: Neural amp on ARM
+on:
+  workflow_dispatch:
+  push: { branches: [armtest] }
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q clang libc++-dev libc++abi-dev && android/third_party/fetch.sh
+      - run: |
+          T=android/third_party; C=android/app/src/main/cpp
+          D="-std=c++20 -stdlib=libc++ -DNAM_SAMPLE_FLOAT -DNAM_ENABLE_A2_FAST -isystem $T/nam -isystem $T/eigen -isystem $T/nam/Dependencies/nlohmann -I$C"
+          for V in "-O3 -ffast-math -fno-finite-math-only" "-O3"; do
+            rm -rf o; mkdir o; echo "== $V"
+            find $T/nam/NAM -name '*.cpp' -print0 | xargs -0 -P4 -I{} sh -c "clang++ $D $V -w -c {} -o o/\$(echo {} | md5sum | cut -c1-10).o"
+            clang++ $D $V -c $C/nam_amp.cpp -o o/amp.o
+            clang++ $D -O2 -pthread tests/nam/check.cpp o/*.o -o check
+            ./check nam/demo.nam $T/nam/example_models/wavenet_a1_standard.nam || echo "FAILED"
+          done
