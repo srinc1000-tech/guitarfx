@@ -245,10 +245,51 @@ function updateWahEnabled() {
   document.querySelector('.knob[data-k="wahRate"]')?.classList.toggle('disabled', mode !== 1);
 }
 
+// ------------------------------------------------------------------ brain-theme pedal artwork (circuit traces, scope screens)
+// Drawn in a 170 x 318 box behind each pedal's controls; colour comes from the pedal's --acc.
+const DECO = (() => {
+  const S = (inner) => `<svg viewBox="0 0 170 318" preserveAspectRatio="none" aria-hidden="true">${inner}</svg>`;
+  const bars = '<path class="trim" d="M44 1h82l-6 4H50z"/><path class="trim" d="M44 317h82l-6-4H50z"/>';
+  const pad = (x, y) => `<circle class="pad" cx="${x}" cy="${y}" r="1.8"/>`;
+  const silk = (x, y, n) => Array.from({ length: n }, (_, i) => `<rect class="silk" x="${x}" y="${y + i * 4}" width="${10 + ((i * 7) % 9)}" height="1.4"/>`).join('');
+  // vertical bundles that branch towards a knob row
+  const bundle = (x0, y0, y1, dir) => [0, 6, 12].map((dx, i) => {
+    const x = x0 + dx, xe = x + dir * (6 + i * 3), ym = y0 + (y1 - y0) * (0.35 + i * 0.12);
+    return `<path class="tr" d="M${x} ${y0}V${ym}L${xe} ${ym + 8}V${y1}"/>${pad(xe, y1)}`;
+  }).join('');
+  const scope = (y, h, wave) => `<g class="scr"><rect x="16" y="${y}" width="138" height="${h}" rx="4"/>` +
+    [1, 2, 3].map((k) => `<path class="grid" d="M16 ${y + h * k / 4}h138"/>`).join('') +
+    [1, 2, 3, 4, 5].map((k) => `<path class="grid" d="M${16 + 23 * k} ${y}v${h}"/>`).join('') + wave + '</g>';
+  const sine = (y, amp, per, cls = 'wv') => {
+    let d = `M-${per} ${y}`;
+    for (let x = -per; x < 170 + per * 2; x += per / 2) d += ` q${per / 4} ${(((x / (per / 2)) & 1) ? amp : -amp) * 2} ${per / 2} 0`;
+    return `<g class="${cls}"><path d="${d}"/></g>`;
+  };
+  return {
+    jar: S(bars + '<rect class="glass" x="12" y="54" width="146" height="122" rx="10"/>' +
+      '<path class="hud" d="M12 70v-6a10 10 0 0 1 10-10h8M158 70v-6a10 10 0 0 0-10-10h-8M12 160v6a10 10 0 0 0 10 10h8M158 160v6a10 10 0 0 1-10 10h-8"/>' +
+      [0, 1, 2, 3, 4].map((i) => `<path class="tick" d="M153 ${82 + i * 16}h5M12 ${82 + i * 16}h5"/>`).join('')),
+    swell: S(bars + silk(14, 74, 5) + silk(134, 74, 5) + bundle(46, 76, 104, -1) + bundle(106, 76, 104, 1) +
+      bundle(46, 200, 240, -1) + bundle(106, 200, 240, 1) + silk(14, 214, 4) + silk(134, 214, 4)),
+    drive: S(bars + '<path class="neon" d="M170 54 150 74V130L30 250V318"/><path class="neon thin" d="M170 70 158 82V138L42 254V318"/>' +
+      '<path class="neon" d="M0 96 20 116V150"/><circle class="tr" cx="26" cy="78" r="7"/><circle class="tr" cx="26" cy="78" r="3"/>' + silk(40, 74, 3) + silk(110, 232, 4)),
+    flanger: S(bars + scope(70, 34, sine(87, 8, 34, 'wv mov')) + scope(214, 34, sine(231, 10, 56, 'wv mov2'))),
+    chorus: S(bars + '<path class="neon" d="M4 40V280"/>' +
+      `<g class="eq">${Array.from({ length: 28 }, (_, i) => { const h = 4 + Math.round(16 * Math.abs(Math.sin(i * 0.7) * Math.cos(i * 0.23))); return `<rect x="${14 + i * 5}" y="${88 - h}" width="3" height="${h * 2}"/>`; }).join('')}</g>` +
+      sine(232, 9, 60, 'wv mov') + sine(232, 7, 46, 'wv wv2 mov2')),
+    delay: S(bars + '<path class="neon thin" d="M6 60V258M164 60V258"/>' +
+      [0, 1, 2, 3, 4].map((i) => `<circle class="pad" cx="6" cy="${80 + i * 40}" r="${2.6 - i * 0.4}"/><circle class="pad" cx="164" cy="${100 + i * 36}" r="${2.6 - i * 0.4}"/>`).join('')),
+    reverb: S(bars + '<ellipse class="tr" cx="85" cy="92" rx="66" ry="16"/><ellipse class="tr" cx="85" cy="92" rx="44" ry="9"/><circle class="pad" cx="151" cy="92" r="2.5"/>' +
+      '<ellipse class="tr" cx="85" cy="236" rx="60" ry="12"/>'),
+    wah: S(bars + bundle(14, 70, 110, 1) + bundle(138, 70, 110, -1) + silk(150, 230, 4)),
+    pitch: S(bars + bundle(20, 200, 250, 1) + bundle(132, 200, 250, -1) + silk(14, 70, 3)),
+  };
+})();
 function buildBoard() {
   const board = $('board');
   for (const m of MODULES) {
     const p = el('section', 'pedal ' + m.id);
+    if (DECO[m.id]) p.appendChild(el('div', 'pdeco', DECO[m.id]));
     const isAmp = m.id === 'amp';
     const host = isAmp ? el('div', 'panel') : p;
     const head = el('div', 'phead', `<i class="led"></i><div class="pname">${m.name}</div><div class="psub">${m.sub}</div>`);
