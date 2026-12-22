@@ -841,8 +841,8 @@ body[data-theme="brain"] .propedal > .pdeco { filter: saturate(0.6) brightness(0
 body.pro[data-theme="brain"] .propedal > * { filter: none !important; }
 
 /* drum beat row under the metronome */
-.jamrow select { flex: 1 1 84px; min-width: 0; font-family: var(--mono); font-size: 12px; padding: 6px 4px; color: var(--fluid); }
-.jamrow input[type=range] { flex: 0 1 50px; width: 50px; min-width: 0; }
+.jamrow select { flex: 1 1 100px; min-width: 0; font-family: var(--mono); font-size: 11.5px; padding: 6px 2px; color: var(--fluid); }
+.jamrow input[type=range] { flex: 0 1 44px; width: 44px; min-width: 0; }
 .jamrow .sw input:checked + span { background: var(--fluid); }
 @media (orientation: landscape) and (max-height: 460px) {
   .side { gap: 5px; } .side .looper { gap: 4px; } .metro { gap: 5px; padding-top: 5px; }

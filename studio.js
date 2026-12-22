@@ -808,7 +808,7 @@ function midiNote(n, vel) {
 // A ready-made beat (three bars + a fill, looping) to play along with; it keeps time with the looper.
 let jam = false, jamT = 0;
 const jamSel = q('jamStyle'), jamVol = q('jamVol'), jamChk = q('jamOn');
-for (const name of Object.keys(BEATS)) { const o = document.createElement('option'); o.value = o.textContent = name; jamSel.appendChild(o); }
+for (const name of Object.keys(BEATS)) { const o = document.createElement('option'); o.value = name; o.textContent = '🥁 ' + name; jamSel.appendChild(o); }
 jamSel.value = BEATS[store.get('gfx.jamStyle', 'Rock')] ? store.get('gfx.jamStyle', 'Rock') : 'Rock';
 jamVol.value = store.get('gfx.jamVol', 0.7);
 const loopEmpty = () => !document.getElementById('looper') || document.getElementById('looper').classList.contains('empty');
