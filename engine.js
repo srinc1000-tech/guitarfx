@@ -651,6 +651,70 @@ class Synth {
   }
 }
 
+// ---------------------------------------------------------------- Keyboard sampler: recorded instrument notes (Fluid R3 GM, CC BY 3.0)
+// One recording every 3 semitones, pitched to the key in between; held instruments loop seamlessly.
+// Falls back to the synth while an instrument is still loading.  C++: sampler.hpp mirrors this class.
+const SMP_VOICES = 16, SMP_REL = [0.3, 0.06, 0.35, 0.15, 0.12, 0.45], SMP_GAIN = 0.75, SMP_TRIM = [1, 0.85, 0.55, 0.85, 1, 0.9];
+class Sampler {
+  constructor(fs) {
+    this.fs = fs; this.sound = 0; this.age = 0;
+    this.inst = [null, null, null, null, null, null];
+    this.synth = new Synth(fs);
+    this.v = [];
+    for (let i = 0; i < SMP_VOICES; i++) this.v.push({ on: false, note: 0, stage: 0, env: 0, age: 0, d: null, sc: 1, base: 0, n: 0, ls: 0, le: 0, pos: 0, step: 1, g: 0, lpA: 1, lp: 0, relC: 0 });
+    this.atkInc = 1 / (0.002 * fs);
+  }
+  load(i, data, sr, notes) { if (i >= 0 && i < 6) this.inst[i] = { d: data, sc: data instanceof Int16Array ? 1 / 32768 : 1, sr, notes }; }
+  setSound(s) {
+    s = clamp(s | 0, 0, 5);
+    if (s === this.sound) return;
+    this.sound = s; for (const v of this.v) v.on = false;
+    this.synth.setSound(s);
+  }
+  note(n, vel) {
+    if (vel <= 0) { this.noteOff(n); return; }
+    const I = this.inst[this.sound];
+    if (!I) { this.synth.note(n, vel); return; }
+    let best = I.notes[0];
+    for (const s of I.notes) if (Math.abs(s.m - n) < Math.abs(best.m - n)) best = s;
+    let v = this.v.find((x) => x.on && x.note === n);
+    if (!v) v = this.v.find((x) => !x.on);
+    if (!v) { v = this.v[0]; for (const x of this.v) if (x.age < v.age) v = x; }
+    const vv = vel / 127, fc = 1500 + 18000 * vv * vv;
+    v.on = true; v.note = n; v.stage = 1; v.env = 0; v.age = ++this.age;
+    v.d = I.d; v.sc = I.sc; v.base = best.s; v.n = best.n; v.ls = best.ls; v.le = best.le;
+    v.pos = 0; v.step = Math.pow(2, (n - best.m) / 12) * I.sr / this.fs;
+    v.g = Math.pow(vv, 1.4) * SMP_GAIN * SMP_TRIM[this.sound]; v.lpA = Math.min(1, 1 - Math.exp(-TWO_PI * fc / this.fs)); v.lp = 0;
+    v.relC = Math.exp(-1 / (SMP_REL[this.sound] * this.fs));
+  }
+  noteOff(n) { for (const v of this.v) if (v.on && v.note === n && v.stage < 3) v.stage = 3; this.synth.noteOff(n); }
+  allOff() { for (const v of this.v) if (v.on) v.stage = 3; this.synth.allOff(); }
+  at(v, j) {
+    if (v.le > 0 && j >= v.le) j -= v.le - v.ls;
+    if (j < 0) j = 0; else if (j > v.n - 1) j = v.n - 1;
+    return v.d[v.base + j];
+  }
+  process() {
+    let out = 0;
+    for (let i = 0; i < SMP_VOICES; i++) {
+      const v = this.v[i];
+      if (!v.on) continue;
+      if (v.stage === 1) { v.env += this.atkInc; if (v.env >= 1) { v.env = 1; v.stage = 2; } }
+      else if (v.stage === 3) { v.env *= v.relC; if (v.env < 1e-4) { v.on = false; continue; } }
+      const j = Math.floor(v.pos), f = v.pos - j;
+      const xm1 = this.at(v, j - 1), x0 = this.at(v, j), x1 = this.at(v, j + 1), x2 = this.at(v, j + 2);
+      const c = (x1 - xm1) * 0.5, w = c + (x0 - x1), a = w + (x0 - x1) + (x2 - x0) * 0.5, b = w + a;
+      const y = (((a * f - b) * f + c) * f + x0) * v.sc;
+      v.lp += (y - v.lp) * v.lpA;
+      out += v.lp * v.env * v.g;
+      v.pos += v.step;
+      if (v.le > 0) { if (v.pos >= v.le) v.pos -= v.le - v.ls; }
+      else if (v.pos >= v.n - 2) v.on = false;
+    }
+    return out + this.synth.process();
+  }
+}
+
 // ---------------------------------------------------------------- Engine core (no Web Audio dependency)
 class GuitarEngineCore {
   constructor(fs, post = () => {}) {
@@ -712,7 +776,7 @@ class GuitarEngineCore {
 
     // studio
     this.st = new Studio(fs);
-    this.kb = new Synth(fs); this.sKb = 0.8;
+    this.kb = new Sampler(fs); this.sKb = 0.8;
 
     // recorder
     this.recOn = false; this.recChunk = new Float32Array(4096); this.recFill = 0;
@@ -806,6 +870,7 @@ class GuitarEngineCore {
       case 'exportLoop': this.exportLoop(); break;
       case 'metroReset': this.mSample = 0; this.mLastBeat = -1; break;
       case 'studio': this.studioMsg(msg); break;
+      case 'kbLoad': this.kb.load(msg.i | 0, msg.data, msg.sr, msg.notes); this.post({ type: 'kbLoaded', i: msg.i }); break;
       case 'kb': if (msg.all) this.kb.allOff(); else this.kb.note(msg.note | 0, msg.vel | 0); break;
     }
   }
@@ -1136,4 +1201,4 @@ if (typeof registerProcessor === 'function') {
   }
   registerProcessor('guitar-engine', GuitarEngineProcessor);
 }
-if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector, Studio, DrumKit, swungStep };
+if (typeof module !== 'undefined') module.exports = { GuitarEngineCore, DEFAULTS, AMP_MODELS, Biquad, TubeStage, PitchCorrector, Studio, DrumKit, swungStep, Sampler, Synth };

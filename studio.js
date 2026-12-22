@@ -649,6 +649,34 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && ope
 
 // ------------------------------------------------------------------ keyboards
 const KB_SOUNDS = ['Piano', 'Organ', 'E-piano', 'Synth', 'Bass', 'Strings'], KB_FREE = 1;
+const KB_KEYS = ['piano', 'organ', 'epiano', 'synth', 'bass', 'strings'];
+// recorded instrument notes (Fluid R3 GM, CC BY 3.0); the synth plays until a sound has loaded
+const kbState = [0, 0, 0, 0, 0, 0];   // 0 not loaded, 1 loading, 2 ready
+let kbCtx = null;
+window.onKbLoaded = (i, ok) => { kbState[i] = ok ? 2 : 0; if (kbOpen) renderKbSounds(); };
+async function kbPrepare(i) {
+  if (!ctx || i < 0 || i > 5) return;
+  if (NATIVE) {
+    if (!NativeAudio.kbPrepare) return;
+    if (NativeAudio.kbLoaded(i)) { kbState[i] = 2; return; }
+    if (kbState[i] === 1) return;
+    kbState[i] = 1; NativeAudio.kbPrepare(i); return;
+  }
+  if (kbCtx !== ctx) { kbCtx = ctx; kbState.fill(0); }   // a new audio engine starts empty
+  if (kbState[i]) return;
+  kbState[i] = 1; if (kbOpen) renderKbSounds();
+  try {
+    const [idx, ogg] = await Promise.all([fetch(`samples/${KB_KEYS[i]}.json`).then((r) => r.json()), fetch(`samples/${KB_KEYS[i]}.ogg`).then((r) => r.arrayBuffer())]);
+    const buf = await new OfflineAudioContext(1, 1, idx.sr).decodeAudioData(ogg);
+    const data = new Float32Array(buf.getChannelData(0));
+    let first = 0; while (first < data.length && Math.abs(data[first]) < 64 / 32768) first++;
+    const shift = first - (idx.first ?? first);
+    const notes = idx.notes.map((n) => ({ ...n, s: n.s + shift }));
+    send({ type: 'kbLoad', i, data, sr: buf.sampleRate, notes }, [data.buffer]);
+    kbState[i] = 2;
+  } catch (e) { kbState[i] = 0; }
+  if (kbOpen) renderKbSounds();
+}
 let kbOpen = false, kbOct = store.get('gfx.kbOct', 4);
 const held = new Map();   // pointerId -> note
 function kbSend(note, vel) {
@@ -695,10 +723,10 @@ function renderKbSounds() {
   const box = q('kbSounds'); box.innerHTML = '';
   KB_SOUNDS.forEach((name, i) => {
     const locked = i >= KB_FREE && !proOk();
-    const b = el('button', 'chip' + ((params.kbSound | 0) === i ? ' sel' : ''), (locked ? '🔒 ' : '') + name);
+    const b = el('button', 'chip' + ((params.kbSound | 0) === i ? ' sel' : '') + (kbState[i] === 1 ? ' loading' : ''), (locked ? '🔒 ' : '') + name + (kbState[i] === 1 ? ' …' : ''));
     b.addEventListener('click', () => {
       if (locked) { needPro('All the keyboard sounds are part of Pro — the piano is free'); return; }
-      kbAllOff(); setParam('kbSound', i); renderKbSounds();
+      kbAllOff(); setParam('kbSound', i); kbPrepare(i); renderKbSounds();
     });
     box.appendChild(b);
   });
@@ -708,6 +736,8 @@ function openKeys() {
   kbOpen = true; q('stKeys').hidden = false; q('stKeysBtn').classList.add('on');
   if ((params.kbSound | 0) >= KB_FREE && !proOk()) setParam('kbSound', 0);
   setParam('recSrc', 1); q('kbVol').value = params.kbVol;
+  if (NATIVE && NativeAudio.kbLoaded) kbState.forEach((s, i) => { if (s === 2 && !NativeAudio.kbLoaded(i)) kbState[i] = 0; });
+  kbPrepare(params.kbSound | 0);
   renderKbSounds(); buildKeys();
   root.classList.add('keys');
 }
@@ -738,6 +768,7 @@ document.addEventListener('keyup', (e) => {
 function midiNote(n, vel) {
   if ((params.kbSound | 0) >= KB_FREE && !proOk()) setParam('kbSound', 0);
   if (open && !kbOpen && vel > 0) openKeys();
+  if (vel > 0 && kbState[params.kbSound | 0] !== 2) kbPrepare(params.kbSound | 0);
   kbSend(n, vel); markActive();
   const k = kbOpen && q('kbKeys').querySelector(`.kbk[data-n="${n}"]`); if (k) k.classList.toggle('down', vel > 0);
 }

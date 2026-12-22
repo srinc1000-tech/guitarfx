@@ -286,6 +286,7 @@ struct SpscRing {
 }  // namespace gfx
 #include "studio.hpp"
 #include "synth.hpp"
+#include "sampler.hpp"
 namespace gfx {
 
 struct Meters {
@@ -578,7 +579,7 @@ class Engine {
 
  public:
   Studio st;
-  Synth kb;
+  Sampler kb;
   // keyboard note: CMD_KB_NOTE + note * 128 + velocity (0 = off); CMD_KB_ALLOFF releases every key
   static constexpr int CMD_KB_NOTE = 0x10000, CMD_KB_ALLOFF = 0x20000;
  private:

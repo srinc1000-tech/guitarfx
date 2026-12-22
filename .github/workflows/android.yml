@@ -30,6 +30,7 @@ jobs:
           mkdir -p android/app/src/main/assets/www/fonts
           cp index.html app.js holo.js engine.js studio.js style.css icon-192.png crystal.mp4 screensaver.mp4 brain.bin android/app/src/main/assets/www/
           cp fonts/* android/app/src/main/assets/www/fonts/
+          mkdir -p android/app/src/main/assets/www/samples && cp samples/*.ogg samples/*.json android/app/src/main/assets/www/samples/
 
       - name: Build APK
         working-directory: android

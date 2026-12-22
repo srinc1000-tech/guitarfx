@@ -383,4 +383,27 @@ JNIEXPORT jfloat JNICALL Java_com_brainjar_fx_NativeEngine_studioExport(JNIEnv* 
   return (float)data.size() / (float)g.engine->sampleRate();
 }
 
+// keyboard instrument samples: pcm (16-bit mono at sr) + notes as flat [m, s, n, ls, le, ...]
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoad(JNIEnv* env, jclass, jint i, jshortArray pcm, jint sr, jintArray notes) {
+  const int n = env->GetArrayLength(pcm), k = env->GetArrayLength(notes);
+  std::vector<int16_t> d((size_t)n);
+  env->GetShortArrayRegion(pcm, 0, n, (jshort*)d.data());
+  std::vector<jint> raw((size_t)k);
+  env->GetIntArrayRegion(notes, 0, k, raw.data());
+  std::vector<gfx::SmpNote> ns;
+  for (int j = 0; j + 4 < k; j += 5) {
+    gfx::SmpNote t{raw[j], raw[j + 1], raw[j + 2], raw[j + 3], raw[j + 4]};
+    if (t.s < 0 || t.n < 4 || t.s + t.n > n || (t.le > 0 && (t.ls < 1 || t.le > t.n || t.ls >= t.le))) continue;
+    ns.push_back(t);
+  }
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) g.engine.reset(new gfx::Engine(48000));
+  return g.engine->kb.load(i, std::move(d), (double)sr, std::move(ns)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoaded(JNIEnv*, jclass, jint i) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return g.engine && g.engine->kb.loaded(i) ? JNI_TRUE : JNI_FALSE;
+}
+
 }  // extern "C"
