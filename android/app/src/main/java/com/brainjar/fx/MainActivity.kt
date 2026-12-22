@@ -117,6 +117,7 @@ class MainActivity : Activity() {
             }
         }
         // without this the page's name / confirm boxes and file inputs silently do nothing
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         web.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onShowFileChooser(v: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, p: FileChooserParams): Boolean {
                 webFile?.onReceiveValue(null); webFile = cb
@@ -300,6 +301,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun namList(): String = namLib.list()
         @JavascriptInterface fun namImport() { web.post { pickFile(PICK_NAM, true) } }
         @JavascriptInterface fun namLoad(name: String, light: Boolean) = namLib.load(name, light)
+        @JavascriptInterface fun namTest() = NativeEngine.command(0x30000)
         @JavascriptInterface fun namDelete(name: String): Boolean = namLib.delete(name)
         @JavascriptInterface fun namInfo(): String = NativeEngine.namInfo().let { JSONObject().put("loaded", it[0] > 0).put("load", it[1].toDouble()).put("slim", it[2] > 0).put("rate", it[3].toDouble()).toString() }
         /** keyboard: load a sound's recorded notes in the background (onKbLoaded(i, ok) when ready) */

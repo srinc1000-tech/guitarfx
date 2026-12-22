@@ -1,0 +1,28 @@
+const { chromium } = require('playwright'); const { execSync } = require('child_process');
+const sh = (c) => { try { return execSync(c).toString(); } catch (e) { return 'ERR ' + e.message; } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const b = await chromium.connectOverCDP('http://127.0.0.1:9222'); const p = b.contexts()[0].pages()[0];
+  const J = (f, a) => p.evaluate(f, a);
+  const peak = async (ms) => { let o = 0, i = 0, n = 0; for (const t = Date.now(); Date.now() - t < ms;) { const m = await J(() => JSON.parse(NativeAudio.poll())); o = Math.max(o, m.outPeak); i = Math.max(i, m.inPeak); n++; await wait(120); } return `in ${i.toFixed(3)} out ${o.toFixed(3)}`; };
+  await J(() => { localStorage.setItem('gfx.devPro', 'true'); }); await p.reload(); await wait(3000);
+  await J(() => document.getElementById('btnStart').click()); await wait(3000);
+  console.log('ctx', await J(() => !!ctx), 'meters', await J(() => NativeAudio.poll().slice(0, 300)));
+  for (const [n, f] of [['calm', 0], ['excited', 1]]) { await J((m) => { setParam('ampModel', m); setParam('ampOn', true); NativeAudio.command && 0; NativeAudio.namTest(); }, f); console.log(n, await peak(2500)); await J(() => NativeAudio.namTest()); await wait(300); }
+  await J(() => document.getElementById('namChan').click()); await wait(4000);
+  console.log('nam info', await J(() => NativeAudio.namInfo()), 'label', await J(() => document.querySelector('.pedal.amp .psub').textContent));
+  await J(() => NativeAudio.namTest()); console.log('NAM full', await peak(3000), await J(() => NativeAudio.namInfo())); await wait(5500);
+  await J(() => { NamUI.show(); document.querySelector('#namQ [data-q="1"]').click(); }); await wait(3500);
+  await J(() => document.getElementById('namTest').click()); console.log('NAM light', await peak(3000), await J(() => NativeAudio.namInfo()), await J(() => document.getElementById('namStatus').textContent));
+  sh('adb exec-out screencap -p > emu-out/nam.png');
+  // file picker: opens the system picker?
+  await J(() => document.getElementById('namImport').click()); await wait(4000);
+  console.log('picker on top:', sh("adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'").trim()); sh('adb exec-out screencap -p > emu-out/picker.png');
+  sh('adb shell uiautomator dump /sdcard/u.xml'); const x = sh('adb shell cat /sdcard/u.xml'); const m = x.match(/text="Test-amp\.nam"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  console.log('file listed', !!m); if (m) { sh(`adb shell input tap ${(+m[1] + +m[3]) / 2} ${(+m[2] + +m[4]) / 2}`); await wait(6000); console.log('imported', await J(() => NativeAudio.namList()), await J(() => document.getElementById('namStatus').textContent)); } else sh('adb shell input keyevent 4');
+  await wait(1000);
+  // dialogs: does prompt() really open one?
+  J(() => { setTimeout(() => { window.__r = prompt('Preset name', 'abc'); }, 50); }); await wait(2500); sh('adb exec-out screencap -p > emu-out/prompt.png'); sh('adb shell uiautomator dump /sdcard/u.xml');
+  console.log('prompt box shown', /Preset name/.test(sh('adb shell cat /sdcard/u.xml')));
+  process.exit(0);
+})().catch((e) => { console.log('FAIL', e.message); process.exit(1); });

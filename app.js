@@ -951,6 +951,7 @@ function onEngineMessage(e) {
   }
 }
 function onMeter(m) {
+  if (window.NamUI) NamUI.meter(m);
   if ((m.inPeak || 0) > 0.06) markActive();   // playing keeps the animal screensaver away
   const toPct = (v) => Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-9) + 60) / 60 * 100));
   lastInLevel = Math.max(m.inPeak || 0, lastInLevel * 0.9);
