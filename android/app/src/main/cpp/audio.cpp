@@ -2,6 +2,8 @@
 // Input and output run in one callback on the output stream: each callback reads whatever input
 // is ready (non-blocking), runs the engine, and writes the result, so latency stays at a couple of
 // hardware bursts instead of Chrome's large buffers.
+#include <sched.h>
+#include <unistd.h>
 #include <android/log.h>
 #include <jni.h>
 #include <cstring>
@@ -22,6 +24,19 @@ namespace {
 
 constexpr int kMaxFrames = 8192;
 
+// Phones pair a few fast cores with many slow ones and tend to park light audio work on the slow ones,
+// where a neural amp can take ten times as long.  Ask for the fast ones; harmless if refused.
+void preferFastCores() {
+  long best = 0, freq[CPU_SETSIZE] = {0}; const int n = std::min((int)sysconf(_SC_NPROCESSORS_CONF), (int)CPU_SETSIZE);
+  for (int i = 0; i < n; i++) {
+    char p[96]; std::snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+    if (FILE* f = std::fopen(p, "r")) { if (std::fscanf(f, "%ld", &freq[i]) != 1) freq[i] = 0; std::fclose(f); best = std::max(best, freq[i]); }
+  }
+  cpu_set_t set; CPU_ZERO(&set); int c = 0;
+  for (int i = 0; i < n; i++) if (best > 0 && freq[i] >= best * 0.95) { CPU_SET(i, &set); c++; }
+  if (c > 0 && c < n) { const int r = sched_setaffinity(0, sizeof set, &set); LOGI("audio on %d fast cores of %d: %s", c, n, r ? "refused" : "ok"); }
+}
+
 class Duplex : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
  public:
   std::shared_ptr<oboe::AudioStream> in, out;
@@ -31,7 +46,10 @@ class Duplex : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   int drainCallbacks = 0;
   std::atomic<int> underruns{0};
 
+  std::atomic<int> tid{0};
   oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* data, int32_t n) override {
+    const int me = gettid();
+    if (tid.load(std::memory_order_relaxed) != me) { tid = me; preferFastCores(); }
     float* o = static_cast<float*>(data);
     if (n > kMaxFrames) n = kMaxFrames;
     int got = 0;
@@ -133,6 +151,7 @@ bool openStreams() {
   }
   // smallest safe output buffer: two bursts
   g.out->setBufferSizeInFrames(g.out->getFramesPerBurst() * 2);
+  g.out->setPerformanceHintEnabled(true);   // lets Android raise the clock when the audio needs it
 
   if (!g.engine || (int)g.engine->sampleRate() != sr) {
     // keep current knob settings if the engine is rebuilt at a new rate

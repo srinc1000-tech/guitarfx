@@ -52,13 +52,16 @@ function render() {
   }
   status();
 }
+let inP = 0, outP = 0;
+const sig = () => (inP < 0.002 && outP < 0.002 ? 'no guitar signal coming in' : outP < 0.002 ? 'guitar in, but nothing out' : 'sound is playing');
+function meter(m) { inP = Math.max(m.inPeak || 0, inP * 0.9); outP = Math.max(m.outPeak || 0, outP * 0.9); }
 function status() {
   let i = {}; try { i = JSON.parse(NativeAudio.namInfo()); } catch { /* not running */ }
   slim = !!i.slim;
   $('namQ').hidden = state === 2 && !slim;
   $('namQ').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', (b.dataset.q === '1') === light));
   $('namStatus').textContent = !ctx ? 'Power up to hear it' : state === 1 ? 'Loading…' : !active() ? 'Tap a capture to play through it'
-    : `Using ${Math.round(i.load || 0)}% of a processor core` + (i.rate && Math.abs(i.rate - ctx.sampleRate) > 1 ? ` · made for ${i.rate / 1000} kHz, so it will sound slightly different` : '');
+    : `Using ${Math.round(i.load || 0)}% of a processor core · ${sig()}` + (i.rate && Math.abs(i.rate - ctx.sampleRate) > 1 ? ` · made for ${i.rate / 1000} kHz, so it will sound slightly different` : '');
   return i;
 }
 // keep an eye on the processor: go light (or say so) before the sound starts to crackle
@@ -97,6 +100,9 @@ $('namBack').addEventListener('click', hide);
 $('namImport').addEventListener('click', () => { if (!needPro('Adding your own amp captures is part of Pro. The built-in one is free')) NativeAudio.namImport(); });
 $('namQ').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setLight(b.dataset.q === '1'); });
 document.addEventListener('click', (e) => { if (e.target === (ampM.$ && ampM.$.sub) && active()) show(); });
-window.NamUI = { changed, select, label, show, get current() { return cur; } };
+$('namTest').hidden = !NativeAudio.namTest;
+$('namTest').addEventListener('click', () => { if (!ensurePower()) return; setParam('ampModel', 3); if (!params.ampOn) setParam('ampOn', true); refreshUI(); changed(false); NativeAudio.namTest(); });
+function ensurePower() { if (ctx) return true; toast('Power up first (top-right button)'); return false; }
+window.NamUI = { meter, changed, select, label, show, get current() { return cur; } };
 label();
 })();

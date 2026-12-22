@@ -397,7 +397,7 @@ class Engine {
       sMaster += (tMaster - sMaster) * sm;
       sLoopLvl += (p[P_loopLevel] - sLoopLvl) * sm;
 
-      double x = input ? input[i] : 0.0;
+      double x = testN > 0 ? testRiff() : input ? input[i] : 0.0;
       tunerBuf[tunerWLocal] = (float)x; tunerWLocal = (tunerWLocal + 1) % TUNER_N;
       const double ax = std::fabs(x); if (ax > inPeak) inPeak = ax;
       x *= sIn;
@@ -605,7 +605,7 @@ class Engine {
   ~Engine() { delete namA.load(); }
   Sampler kb;
   // keyboard note: CMD_KB_NOTE + note * 128 + velocity (0 = off); CMD_KB_ALLOFF releases every key
-  static constexpr int CMD_KB_NOTE = 0x10000, CMD_KB_ALLOFF = 0x20000;
+  static constexpr int CMD_KB_NOTE = 0x10000, CMD_KB_ALLOFF = 0x20000, CMD_TEST_RIFF = 0x30000;
  private:
   double fs;
   double p[P_COUNT];
@@ -626,7 +626,14 @@ class Engine {
   Biquad ampHp, ampInter, ampInterHp, toneB, toneM, toneT, toneP; TubeStage ampStage1{0.2}, ampStage2{0.1};
   Biquad cab[7];
   PitchCorrector pc;
-  Octaver oc;
+  Octaver oc; int64_t testN = 0;
+  // a plucked riff used in place of the guitar, to try sounds without playing
+  double testRiff() {
+    static const double F[8] = {82.41, 98.0, 110.0, 82.41, 164.81, 146.83, 110.0, 98.0};
+    const double t = 8 - (double)testN / fs, q = std::fmod(t, 0.5), f = F[(int)(t * 2) & 7]; testN--;
+    double v = 0; for (int h = 1; h < 7; h++) v += std::sin(TWO_PI * f * h * q) / h * std::exp(-q * (2 + h));
+    return 0.12 * v * std::min(1.0, q * 500) * std::min(1.0, (0.5 - q) * 200);
+  }
   std::atomic<NeuralAmp*> namA{nullptr}; double wNam = 0, tNam = 0, sNamIn = 1, tNamIn = 1;
   double swEf = 0, swEs = 0, swG = 1, swTh = 0.003, swInc = 0.0001, swFRel = 0, swSC = 0; long swHold = 0, swHoldN = 1920;
   double wahIc1 = 0, wahIc2 = 0, wahEnv = 0, wahPhase = 0, wahU = 0.5, wahAtk = 0, wahRel = 0, wahSm = 0, wahInc = 0, wahK = 0.1, wahSensMul = 1;
@@ -709,6 +716,7 @@ class Engine {
   }
 
   void handleCommand(int c) {
+    if (c == CMD_TEST_RIFF) { testN = testN > 0 ? 0 : (int64_t)(8 * fs); return; }
     if (c >= CMD_KB_ALLOFF) { kb.allOff(); return; }
     if (c >= CMD_KB_NOTE) { const int k = c - CMD_KB_NOTE; kb.note(k / 128, k % 128); return; }
     switch (c) {
