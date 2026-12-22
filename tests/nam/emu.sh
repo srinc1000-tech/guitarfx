@@ -6,4 +6,4 @@ adb push nam/demo.nam /sdcard/Download/Test-amp.nam
 adb shell am start -n $P/com.brainjar.fx.MainActivity; sleep 12
 adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r')
 timeout 240 node tests/nam/emu.js; echo "exit $?"
-adb logcat -d | grep -E "brainjar|BrainJar|fast cores|nam:|AndroidRuntime|FATAL|DEBUG  " | tail -60 > emu-out/log.txt; cat emu-out/log.txt
+adb logcat -d | grep -E "BrainJarFX|AAudio|chromium|FATAL|DEBUG  :" | tail -60 > emu-out/log.txt; cat emu-out/log.txt

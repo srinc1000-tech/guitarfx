@@ -9,8 +9,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const p = { reload: () => cdp('Page.reload', {}) };
   const J = async (f, a) => { const m = await cdp('Runtime.evaluate', { expression: `(${f})(${JSON.stringify(a)})`, returnByValue: true, userGesture: true }); if (m.result && m.result.exceptionDetails) return 'JS ERROR ' + JSON.stringify(m.result.exceptionDetails.exception.description).slice(0, 200); return m.result && m.result.result.value; };
   const peak = async (ms) => { let o = 0, i = 0, n = 0; for (const t = Date.now(); Date.now() - t < ms;) { const m = await J(() => JSON.parse(NativeAudio.poll())); o = Math.max(o, m.outPeak); i = Math.max(i, m.inPeak); n++; await wait(120); } return `in ${i.toFixed(3)} out ${o.toFixed(3)}`; };
-  await J(() => { localStorage.setItem('gfx.devPro', 'true'); }); await p.reload(); await wait(3000);
-  await J(() => document.getElementById('btnStart').click()); await wait(3000);
+  await J(() => { localStorage.setItem('gfx.devPro', 'true'); }); await p.reload();
+  for (let i = 0; i < 40; i++) { await wait(1000); if (await J(() => document.readyState === 'complete' && !!window.NamUI) === true) { console.log('page ready after', i + 1, 's'); break; } }
+  await wait(3000);
+  await J(() => document.getElementById('btnStart').click()); await wait(6000);
+  console.log('start again says', await J(() => NativeAudio.start()), 'toast:', await J(() => (document.getElementById('toast') || {}).textContent));
   console.log('ctx', await J(() => !!ctx), 'meters', await J(() => NativeAudio.poll().slice(0, 300)));
   for (const [n, f] of [['calm', 0], ['excited', 1]]) { await J((m) => { setParam('ampModel', m); setParam('ampOn', true); NativeAudio.command && 0; NativeAudio.namTest(); }, f); console.log(n, await peak(2500)); await J(() => NativeAudio.namTest()); await wait(300); }
   await J(() => document.getElementById('namChan').click()); await wait(4000);
