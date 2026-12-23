@@ -1,0 +1,29 @@
+name: iPhone simulator layout
+on: { push: { branches: [simtest] } }
+jobs:
+  sim:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          s=open('index.html').read()
+          t='''<script>addEventListener('load',function(){document.querySelectorAll('.overlay').forEach(function(e){e.hidden=true});function rep(tag){var off=function(e){var r=e.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+1||r.left<-1||r.top<-1||r.bottom>innerHeight+1)};var o={tag:tag,touch:navigator.maxTouchPoints,screen:[screen.width,screen.height],iw:innerWidth,ih:innerHeight,body:document.body.getBoundingClientRect().height,vv:[visualViewport.scale,visualViewport.width,visualViewport.height],topOff:[].filter.call(document.querySelectorAll('.top > *'),off).map(function(e){return e.id||e.className}),sideOff:[].filter.call(document.querySelectorAll('.side *'),off).length,pedalsCut:[].filter.call(document.querySelectorAll('.pedal'),function(e){var r=e.getBoundingClientRect(),B=document.querySelector('.board').getBoundingClientRect();return r.top<B.top-1||r.bottom>B.bottom+1}).length};fetch('/REPORT?'+encodeURIComponent(JSON.stringify(o)))}
+          setTimeout(function(){rep('load')},2500);addEventListener('resize',function(){setTimeout(function(){rep('resize')},1200)})})</script></body>'''
+          open('index.html','w').write(s.replace('</body>',t))
+          PY
+          (python3 -m http.server 8765 > srv.log 2>&1 &); sleep 1
+          RT=$(xcrun simctl list runtimes | grep iOS | head -1 | grep -oE 'com.apple[^ ]*'); xcrun simctl list runtimes | grep iOS
+          D=$(xcrun simctl create t8 com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation $RT); xcrun simctl boot $D; open -a Simulator; xcrun simctl bootstatus $D | tail -1; sleep 15
+          xcrun simctl openurl $D http://localhost:8765/index.html; sleep 45; xcrun simctl openurl $D "http://localhost:8765/index.html?2"; sleep 20
+          osascript -e 'tell application "Simulator" to activate' -e 'delay 2' -e 'tell application "System Events" to key code 123 using command down' || true
+          sleep 12
+          osascript -e 'tell application "System Events" to key code 124 using command down' || true
+          sleep 10
+          python3 -c "
+          import re,urllib.parse
+          for l in open('srv.log'):
+              m=re.search(r'/REPORT\?(\S+)',l)
+              if m: print('SIMREP',urllib.parse.unquote(m[1]))"
+          tail -3 srv.log
