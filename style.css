@@ -881,3 +881,4 @@ body[data-theme="bismuth"] .pedal.octave { --iri2: linear-gradient(180deg, #ff9d
   .pedal { height: min(460px, calc(100dvh - 330px)); }
   .jarart, .crystalart { height: clamp(84px, calc(min(460px, 100dvh - 330px) - 215px), 140px); }
 }
+#anyRow { margin-top: 8px; } #anyRow:not([hidden]) { display: block; }

@@ -754,9 +754,55 @@ async function getInput(deviceId) {
   if (deviceId) audio.deviceId = { exact: deviceId };
   return navigator.mediaDevices.getUserMedia({ audio });
 }
+// ---- the phone's own microphone is never used (it would feed back through the speaker): only a plugged-in input is.
+const PHONE = /iP(hone|ad|od)|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let anyInput = false;   // Settings: "use it anyway", for an adapter the browser reports under the wrong name; until the app closes
+function guitarInput(label) {
+  if (!PHONE || anyInput) return true;
+  if (/airpods|bluetooth/i.test(label)) return false;
+  return /Android/.test(navigator.userAgent) ? /wired|usb|external|headphone|headset(?! earpiece)/i.test(label) : !!label && !/iPhone|iPad|iPod|built-?in/i.test(label);
+}
+const stopStream = (s) => s && s.getTracks().forEach((t) => t.stop());
+/** opens the guitar input; null = nothing is plugged in (the phone's own mic is closed again at once, never heard) */
+async function openGuitar(saved) {
+  let s = await getInput(saved).catch(() => getInput());
+  if (guitarInput(s.getAudioTracks()[0].label)) return s;
+  const ext = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.label && guitarInput(d.label));
+  stopStream(s);
+  for (const d of ext) {
+    try { s = await getInput(d.deviceId); if (guitarInput(s.getAudioTracks()[0].label)) return s; stopStream(s); } catch { /* try the next one */ }
+  }
+  return null;
+}
+function dropInput(say) {
+  if (source) { source.disconnect(); source = null; }
+  stopStream(stream); stream = null; lastInLevel = 0;
+  if (say) toast(say, 5000);
+  listDevices(); updateAudioStatus();
+}
+const NO_GUITAR = "No guitar input plugged in — the phone's microphone stays off";
+let inputBusy = false, goneCount = 0;
+async function checkInput() {   // plugged in or pulled out while running
+  if (NATIVE || !PHONE || !ctx || ctx.state !== 'running' || inputBusy) return;
+  inputBusy = true;
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.label);
+    if (stream) {
+      const t = stream.getAudioTracks()[0], id = t.getSettings?.().deviceId;
+      goneCount = !anyInput && devs.length && id && !devs.some((d) => d.deviceId === id) ? goneCount + 1 : 0;
+      if (t.readyState === 'ended' || !guitarInput(t.label) || goneCount > 1) { goneCount = 0; dropInput("Guitar input unplugged — the phone's microphone stays off"); }
+    } else if (devs.some((d) => guitarInput(d.label))) {
+      const s = await openGuitar(store.get('gfx.device', ''));
+      if (s && ctx) { connectInput(s); toast('Guitar input connected', 3000); listDevices(); updateAudioStatus(); }
+    }
+  } catch { /* permission or device in between: next check */ } finally { inputBusy = false; }
+}
+setInterval(checkInput, 1500);
 function connectInput(s) {
-  if (source) source.disconnect();
+  if (source) { source.disconnect(); source = null; }
+  if (stream && stream !== s) stopStream(stream);
   stream = s;
+  if (!s) return;
   source = ctx.createMediaStreamSource(stream);
   source.connect(node); source.connect(analyser);
 }
@@ -782,8 +828,8 @@ async function startAudio() {
     if (IOS) {
       // iPhone: open the guitar input FIRST, then start the audio engine at the input's sample rate.
       // (If the engine starts first, iOS can switch audio modes underneath it and the input arrives silent.)
-      input = await getInput(store.get('gfx.device', '')).catch(() => getInput());
-      const sr = input.getAudioTracks()[0]?.getSettings?.().sampleRate;
+      input = await openGuitar(store.get('gfx.device', ''));
+      const sr = input?.getAudioTracks()[0]?.getSettings?.().sampleRate;
       try { ctx = new AudioContext(sr ? { latencyHint: 'interactive', sampleRate: sr } : { latencyHint: 'interactive' }); }
       catch { ctx = new AudioContext({ latencyHint: 'interactive' }); }
     } else {
@@ -798,7 +844,7 @@ async function startAudio() {
     Holo.attachAudio(ctx, node);
     send({ type: 'params', params });
     analyser = ctx.createAnalyser(); analyser.fftSize = 4096;
-    connectInput(input || await getInput(store.get('gfx.device', '')).catch(() => getInput()));
+    connectInput(IOS ? input : await openGuitar(store.get('gfx.device', '')));
     await ctx.resume().catch(() => {});
     if (ctx.state !== 'running') {
       // iOS sometimes needs one more tap to let sound out
@@ -809,9 +855,9 @@ async function startAudio() {
     $('btnPower').classList.add('on');
     $('intro').hidden = true;
     showLatency(); listDevices(); requestWakeLock(); updateAudioStatus();
-    watchSignal();
+    if (stream) watchSignal(); else toast(NO_GUITAR + '. Plug it in, then turn the power off and on.', 6000);
   } catch (e) {
-    console.error(e);
+    console.error(e); stopStream(stream); stream = null;
     toast(e.name === 'NotAllowedError' ? 'Microphone permission was denied. On iPhone: Settings › Safari › Microphone › Allow.' : 'Could not start audio: ' + e.message, 7000);
     if (ctx) { ctx.close(); ctx = null; node = null; }
   }
@@ -822,7 +868,7 @@ function updateAudioStatus() {
   const el = $('audioStatus'); if (!el) return;
   if (!ctx) { el.textContent = 'Audio is off. Tap Power up.'; return; }
   const tr = stream?.getAudioTracks()[0], st = tr?.getSettings?.() || {};
-  el.textContent = `Engine: ${ctx.state} · ${ctx.sampleRate} Hz · Input: ${tr ? (tr.label || 'microphone') + (tr.muted ? ' (muted by the system)' : '') + (tr.readyState === 'ended' ? ' (ended)' : '') : 'none'}${st.sampleRate ? ' @ ' + st.sampleRate + ' Hz' : ''} · Level: ${lastInLevel > 0.002 ? 'signal' : 'silent'}`;
+  el.textContent = `Engine: ${ctx.state} · ${ctx.sampleRate} Hz · Input: ${tr ? (tr.label || 'input') + (tr.muted ? ' (muted by the system)' : '') + (tr.readyState === 'ended' ? ' (ended)' : '') : 'none'}${st.sampleRate ? ' @ ' + st.sampleRate + ' Hz' : ''} · Level: ${lastInLevel > 0.002 ? 'signal' : 'silent'}`;
 }
 // if no guitar signal shows up, say so (instead of silent confusion)
 function watchSignal() {
@@ -830,16 +876,18 @@ function watchSignal() {
   const iv = setInterval(() => {
     if (lastInLevel > 0.003) seen = true;
     updateAudioStatus();
-    if (seen || !ctx) { clearInterval(iv); return; }
+    if (seen || !ctx || !stream) { clearInterval(iv); return; }
     if (performance.now() - t0 > 6000) {
       clearInterval(iv);
       toast(IOS ? 'No guitar signal yet. Check the IN meter while you strum, and see Settings › Audio input for what the phone is using.' : 'No guitar signal yet. Check the cable and the IN meter.', 7000);
     }
   }, 500);
 }
+const loopInUse = () => !$('lClear').disabled;   // restarting the engine would lose it
 async function toggleAudio() {
   if (!ctx) return startAudio();
   if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').classList.remove('on'); }
+  else if (!stream && PHONE && !NATIVE && !loopInUse()) { ctx.onstatechange = null; ctx.close(); ctx = null; node = null; return startAudio(); }   // look for the guitar again, at its own sample rate
   else { goFullscreen(); await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
 }
 function showLatency() {
@@ -849,16 +897,17 @@ function showLatency() {
 }
 async function listDevices() {
   if (NATIVE) { $('selDevice').innerHTML = '<option>Headphone jack or USB audio (never the phone\'s own mic)</option>'; return; }
-  const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && guitarInput(d.label));
   const sel = $('selDevice'); sel.innerHTML = '';
   const current = stream?.getAudioTracks()[0]?.getSettings().deviceId;
   devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Input ${i + 1}`; sel.appendChild(o); });
+  if (!devs.length) sel.innerHTML = '<option value="">None plugged in (the phone\'s mic stays off)</option>';
   if (current) sel.value = current;
 }
 async function changeDevice(id) {
+  if (!id) return;
   try {
     const s = await getInput(id);
-    stream?.getTracks().forEach((t) => t.stop());
     connectInput(s); store.set('gfx.device', id); toast('Input switched');
   } catch (e) { toast('Could not open that input: ' + e.message); }
 }
@@ -866,7 +915,7 @@ async function requestWakeLock() {
   try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {}
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx?.state === 'running') requestWakeLock(); });
-navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) listDevices(); });
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) { listDevices(); checkInput(); } });
 
 // ------------------------------------------------------------------ native app backend (Android, Oboe engine)
 // Inside the Loboto-Tone app, window.NativeAudio is the bridge to the low-latency C++ engine.
@@ -1131,6 +1180,13 @@ function init() {
   $('tClose').addEventListener('click', closeTuner);
   $('tMute').addEventListener('change', () => send({ type: 'params', params: { monitor: $('tMute').checked ? false : monitorBefore } }));
   $('selDevice').addEventListener('change', (e) => changeDevice(e.target.value));
+  $('anyRow').hidden = NATIVE || !PHONE;
+  $('chkAny').addEventListener('change', async (e) => {
+    anyInput = e.target.checked;
+    if (!ctx) return;
+    if (!anyInput) { if (stream && !guitarInput(stream.getAudioTracks()[0].label)) dropInput(NO_GUITAR); return; }
+    if (!stream) { try { connectInput(await openGuitar('')); listDevices(); updateAudioStatus(); } catch (err) { toast('Could not open that input: ' + err.message); } }
+  });
   $('selPreset').addEventListener('change', (e) => e.target.value && loadPreset(e.target.value));
   $('btnSavePreset').addEventListener('click', savePreset);
   const openDrawer = (o) => { if (!o && document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('drawer').classList.toggle('open', o); $('scrim').hidden = !o; $('drawer').setAttribute('aria-hidden', String(!o)); };
