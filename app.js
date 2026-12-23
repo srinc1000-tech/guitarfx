@@ -652,21 +652,22 @@ function renderFootList() {
   }
 }
 const FOOT_STATUS_TEXT = {
-  none: 'No foot controller connected. Plug one in with USB, or connect over Bluetooth.',
+  none: 'No MIDI pedal or keyboard connected. Plug one in with USB, or connect over Bluetooth.',
   unsupported: 'This phone does not support MIDI devices.',
-  scanning: 'Looking for a Bluetooth MIDI pedal… make sure it is switched on.',
+  scanning: 'Looking for a Bluetooth MIDI pedal or keyboard… make sure it is switched on.',
   connecting: 'Connecting…',
-  notfound: 'No Bluetooth MIDI pedal found. Switch it on, make sure no other phone or app is connected to it, and try again.',
+  notfound: 'No Bluetooth MIDI pedal or keyboard found. Switch it on, make sure no other phone or app is connected to it, and try again.',
   btoff: 'Bluetooth is off. Turn it on and try again.', nobt: 'This phone has no Bluetooth.',
-  noperm: 'Loboto-Tone needs the Nearby devices permission to find Bluetooth pedals.', scanfail: 'Bluetooth search failed. Try again.',
-  choose: 'Which one is your pedal? Tap it:',
-  connectfail: 'That device would not connect as a MIDI pedal. If it is your pedal, check it is set to a MIDI mode (not keyboard mode), or remove it in Android Bluetooth settings and try again.',
+  noperm: 'Loboto-Tone needs the Nearby devices permission to find Bluetooth pedals and keyboards.', scanfail: 'Bluetooth search failed. Try again.',
+  choose: 'Which one is yours? Tap it:',
+  connectfail: 'That device would not connect as a MIDI device. If it is your pedal or keyboard, check it is set to a MIDI mode (not keyboard mode), or remove it in Android Bluetooth settings and try again.',
 };
 window.onFootStatus = (st) => {
   footStatus = typeof st === 'string' ? JSON.parse(st) : st;
-  const s = footStatus.status, t = s === 'connected' ? `Connected: ${footStatus.name || 'MIDI pedal'}` : FOOT_STATUS_TEXT[s] || s;
-  $('footStatus').textContent = t; $('footStatus').classList.toggle('ok', s === 'connected');
-  $('footScreenStatus').textContent = s === 'connected' ? t : 'No pedal connected right now. You can still set things up; connect it to try them.';
+  const s = footStatus.status, on = s === 'connected' || s === 'nomore',
+    t = on ? `Connected: ${footStatus.name || 'MIDI pedal'}` + (s === 'nomore' ? '. No other one found.' : '') : FOOT_STATUS_TEXT[s] || s;
+  $('footStatus').textContent = t; $('footStatus').classList.toggle('ok', on);
+  $('footScreenStatus').textContent = on ? t : 'No pedal connected right now. You can still set things up; connect it to try them.';
   const ch = $('footChoose'); ch.innerHTML = '';
   if (s === 'choose') for (const d of footStatus.devices || []) {
     const b = el('button', 'fdev', `<b></b><span>${d.m ? 'Bluetooth MIDI' : d.b ? 'paired with this phone' : 'nearby'}</span>`);
@@ -674,7 +675,13 @@ window.onFootStatus = (st) => {
     b.addEventListener('click', () => { ch.innerHTML = ''; NativeAudio.footConnectTo(d.a); });
     ch.appendChild(b);
   }
-  if (s === 'connected' && !Object.keys(footMap).length) toast('Foot controller connected. Set it up in Settings › Program pedal functions', 4000);
+  const sv = $('footSaved'); sv.innerHTML = '';
+  for (const d of footStatus.saved || []) {
+    const row = el('div', 'fsaved' + (d.on ? ' on' : ''), '<b></b><span></span>');
+    row.firstChild.textContent = d.n || 'Bluetooth MIDI device'; row.lastChild.textContent = d.on ? 'connected' : 'reconnects when it is on';
+    const x = el('button', 'sm', 'Forget'); x.addEventListener('click', () => NativeAudio.footForget(d.a)); row.appendChild(x); sv.appendChild(row);
+  }
+  if (s === 'connected' && !Object.keys(footMap).length) toast('MIDI connected. A keyboard plays right away; set up a foot pedal in Settings › Program pedal functions', 4500);
 };
 window.onFootMidi = (st, d1, d2) => {
   const t = st & 0xf0, ch = (st & 15) + 1;
@@ -701,7 +708,7 @@ async function footConnect() {
 }
 function initFoot() {
   const nativeMidi = NATIVE && window.NativeAudio && NativeAudio.footConnect;
-  $('btnFootConnect').textContent = nativeMidi ? 'Connect Bluetooth pedal' : 'Connect MIDI pedal';
+  $('btnFootConnect').textContent = nativeMidi ? 'Connect Bluetooth pedal or keyboard' : 'Connect MIDI pedal or keyboard';
   $('btnFootConnect').addEventListener('click', footConnect);
   $('btnFootProg').addEventListener('click', () => { renderFootList(); $('footScreen').hidden = false; });
   $('footBack').addEventListener('click', () => { $('footScreen').hidden = true; });

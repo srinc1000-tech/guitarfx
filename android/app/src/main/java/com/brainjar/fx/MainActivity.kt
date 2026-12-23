@@ -240,6 +240,7 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun footConnect() { runOnUiThread { foot.connect() } }
+        @JavascriptInterface fun footForget(address: String) { runOnUiThread { foot.forget(address) } }
         @JavascriptInterface fun footConnectTo(address: String) { runOnUiThread { foot.connectTo(address) } }
 
         /** "ok", "permission" (asked; page gets onNativePermission), or "error" */

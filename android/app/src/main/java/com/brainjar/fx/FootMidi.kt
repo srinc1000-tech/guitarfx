@@ -26,7 +26,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Foot controllers: USB MIDI (opened automatically when plugged in) and Bluetooth LE MIDI
+ * Foot controllers and MIDI keyboards: USB MIDI (opened automatically when plugged in) and Bluetooth LE MIDI
  * (found with a scan for the standard BLE-MIDI service, then opened through MidiManager).
  * Incoming channel messages are handed to the page as onFootMidi(status, data1, data2);
  * the page decides what each footswitch does.
@@ -38,6 +38,8 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         // names cheap BLE-MIDI pedals use when they don't advertise the MIDI service
         val LIKELY = Regex("chocolate|m-?vave|midi|foot|pedal|cube|airstep|blueboard|widi", RegexOption.IGNORE_CASE)
         const val PERM_REQUEST = 2
+        const val MAX_SAVED = 4
+        const val RETRY_MS = 15000L
     }
 
     private val mm: MidiManager? = act.getSystemService(Context.MIDI_SERVICE) as? MidiManager
@@ -52,7 +54,51 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
     private var started = false
 
     private var choices = JSONArray()
-    fun statusJson(): String = JSONObject().put("status", status).put("name", name).put("devices", choices).toString()
+    fun statusJson(): String = JSONObject().put("status", status).put("name", name).put("devices", choices).put("saved", savedJson()).toString()
+
+    // Bluetooth devices connected before, newest first: [{a: address, n: name}]. All of them reconnect by themselves.
+    private val addrId = HashMap<String, Int>()      // address -> open MIDI device
+    private var pending: String? = null              // a quiet reconnect that is under way
+    private var pendingAt = 0L
+    private var foreground = true
+    private fun saved(): MutableList<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        try { val a = JSONArray(prefs.getString("bts", "[]")); for (i in 0 until a.length()) a.getJSONObject(i).let { out.add(it.getString("a") to it.optString("n")) } } catch (e: Exception) {}
+        prefs.getString("bt", null)?.let { old -> if (out.none { it.first == old }) out.add(old to "") }   // remembered by an older version
+        return out
+    }
+    private fun store(l: List<Pair<String, String>>) {
+        prefs.edit().putString("bts", JSONArray().apply { for (d in l.take(MAX_SAVED)) put(JSONObject().put("a", d.first).put("n", d.second)) }.toString()).remove("bt").apply()
+    }
+    private fun isOpen(address: String) = addrId[address]?.let { open.containsKey(it) } == true
+    private fun savedJson() = JSONArray().apply { for (d in saved()) put(JSONObject().put("a", d.first).put("n", d.second).put("on", isOpen(d.first))) }
+
+    /** Quietly tries the remembered devices that aren't connected, one at a time, while the app is on screen. */
+    private val reconnect = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            if (!foreground || !started) return
+            handler.postDelayed(this, RETRY_MS)
+            if (scanning || status == "connecting" || status == "choose" || !hasBtPerms()) return
+            val now = System.currentTimeMillis()
+            if (pending != null && now - pendingAt < 25000) return
+            val off = saved().map { it.first }.filter { !isOpen(it) }
+            if (off.isEmpty()) { pending = null; return }
+            val next = off[(off.indexOf(pending) + 1) % off.size]
+            pending = next; pendingAt = now
+            connectBt(next, true)
+        }
+    }
+    fun resume() { foreground = true; if (started) handler.postDelayed(reconnect, 500) }
+    fun pause() { foreground = false; handler.removeCallbacks(reconnect) }
+
+    /** Forgets a remembered Bluetooth device and disconnects it. */
+    fun forget(address: String) {
+        store(saved().filter { it.first != address })
+        if (pending == address) pending = null
+        addrId.remove(address)?.let { closeId(it) }
+        setStatus(if (open.isEmpty()) "none" else "connected")
+    }
 
     private fun setStatus(s: String) {
         status = s
@@ -71,9 +117,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
             override fun onDeviceRemoved(info: MidiDeviceInfo) { closeId(info.id) }
         }, handler)
         for (info in m.devices) openInfo(info)
-        // reconnect the last Bluetooth pedal used, if we are allowed to
-        val last = prefs.getString("bt", null)
-        if (last != null && hasBtPerms()) connectBt(last)
+        handler.post(reconnect)   // the pedal and keyboard used before
     }
 
     private fun openInfo(info: MidiDeviceInfo) {
@@ -94,18 +138,25 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
             list.add(p)
         }
         ports[info.id] = list
-        name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
-            ?: info.properties.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "MIDI pedal"
-        setStatus("connected")
+        rename()
+        setStatus(if (scanning) "scanning" else "connected")
     }
+
+    private fun nameOf(info: MidiDeviceInfo) = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
+        ?: info.properties.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "MIDI device"
+    private fun rename() { name = open.values.map { nameOf(it.info) }.distinct().joinToString(" + ") }
 
     private fun closeId(id: Int) {
         ports.remove(id)?.forEach { try { it.close() } catch (e: Exception) {} }
         open.remove(id)?.let { try { it.close() } catch (e: Exception) {} }
-        if (open.isEmpty()) { name = ""; setStatus("none") }
+        addrId.entries.removeAll { it.value == id }
+        rename()
+        if (scanning || status == "choose") return
+        setStatus(if (open.isEmpty()) "none" else "connected")
     }
 
     fun close() {
+        handler.removeCallbacksAndMessages(null); started = false
         stopScan()
         for (id in open.keys.toList()) closeId(id)
     }
@@ -164,7 +215,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         try {
             for (d in adapter.bondedDevices) {
                 val n = d.name ?: continue
-                if (d.type == BluetoothDevice.DEVICE_TYPE_CLASSIC) continue
+                if (d.type == BluetoothDevice.DEVICE_TYPE_CLASSIC || isOpen(d.address)) continue
                 found[d.address] = Found(d.address, n, false, true)
             }
         } catch (e: Exception) {}
@@ -184,6 +235,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
             val midi = rec?.serviceUuids?.any { it.uuid == MIDI_SERVICE } == true
             val n = rec?.deviceName ?: try { result.device.name } catch (e: Exception) { null }
             if (n == null && !midi) return
+            if (isOpen(result.device.address)) return   // already connected: keep looking for the other one
             val f = found.getOrPut(result.device.address) { Found(result.device.address, n ?: "MIDI device", midi, false) }
             if (n != null) f.name = n
             if (midi) { f.midi = true; stopScan(); connectBt(result.device.address) } // a standard BLE-MIDI pedal: connect now
@@ -197,7 +249,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val likely = found.values.filter { it.midi || LIKELY.containsMatchIn(it.name) }
         if (likely.size == 1) { connectBt(likely[0].address); return }
         val list = (if (likely.isNotEmpty()) likely else found.values.toList()).take(12)
-        if (list.isEmpty()) { setStatus(if (open.isEmpty()) "notfound" else "connected"); return }
+        if (list.isEmpty()) { setStatus(if (open.isEmpty()) "notfound" else "nomore"); return }
         choices = JSONArray().apply {
             for (f in list) put(JSONObject().put("a", f.address).put("n", f.name).put("m", f.midi).put("b", f.bonded))
         }
@@ -215,15 +267,23 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBt(address: String) {
+    private fun connectBt(address: String, quiet: Boolean = false) {
         val m = mm ?: return
         val adapter = (act.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return
         if (!adapter.isEnabled) return
         val dev = try { adapter.getRemoteDevice(address) } catch (e: Exception) { return }
-        setStatus("connecting")
+        if (isOpen(address)) { setStatus("connected"); return }
+        if (!quiet) setStatus("connecting")
         m.openBluetoothDevice(dev, { md ->
-            if (md != null) { prefs.edit().putString("bt", address).apply(); attach(md) }
-            else setStatus(if (open.isEmpty()) "connectfail" else "connected")
+            if (pending == address) pendingAt = 0L
+            if (md != null) {
+                val l = saved()
+                if (quiet && l.none { it.first == address }) { try { md.close() } catch (e: Exception) {}; return@openBluetoothDevice }   // forgotten meanwhile
+                addrId[address] = md.info.id
+                val n = nameOf(md.info)
+                store(if (quiet) l.map { if (it.first == address) address to n else it } else listOf(address to n) + l.filter { it.first != address })
+                attach(md)
+            } else if (!quiet) setStatus(if (open.isEmpty()) "connectfail" else "nomore")
         }, handler)
     }
 }
