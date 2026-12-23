@@ -1,0 +1,7 @@
+// layout check in Safari's engine as an iPhone 8
+const { webkit, devices } = require('playwright');
+(async () => { const b = await webkit.launch();
+  for (const n of ['iPhone 8', 'iPhone 8 landscape', 'iPhone 13 landscape', 'iPhone 13']) { const c = await b.newContext({ ...devices[n], serviceWorkers: 'block' }), p = await c.newPage(), errs = []; p.on('pageerror', (e) => errs.push(String(e)));
+    await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1500); await p.evaluate(() => { document.querySelectorAll('.overlay').forEach((e) => e.hidden = true); }); await p.waitForTimeout(500);
+    console.log('LAYOUT', n, await p.evaluate(() => { const off = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1 || r.top < -1 || r.bottom > innerHeight + 1); }; return JSON.stringify({ touch: navigator.maxTouchPoints, screen: [screen.width, screen.height], iw: innerWidth, ih: innerHeight, vv: visualViewport.scale, meta: document.querySelector('meta[name=viewport]').content.slice(0, 40), topOff: [...document.querySelectorAll('.top > *')].filter(off).map((e) => e.id || e.className), sideOff: [...document.querySelectorAll('.side *')].filter(off).length, pedalsCut: [...document.querySelectorAll('.pedal')].filter((e) => { const r = e.getBoundingClientRect(), B = document.querySelector('.board').getBoundingClientRect(); return r.top < B.top - 1 || r.bottom > B.bottom + 1; }).length }); }), errs.join());
+    await c.close(); } await b.close(); })();

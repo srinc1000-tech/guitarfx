@@ -2,7 +2,7 @@ name: iPhone (WebKit) test
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ip8test]
     paths: ['*.js', '*.html', '*.css', 'tests/**', '.github/workflows/webkit-test.yml']
 jobs:
   webkit:
@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm i --no-save playwright@1 && npx playwright install --with-deps webkit
-      - run: (python3 -m http.server 8765 >/dev/null 2>&1 &) && sleep 1 && node tests/webkit_smoke.js
+      - run: (python3 -m http.server 8765 >/dev/null 2>&1 &) && sleep 1 && node tests/webkit_smoke_layout.js
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: webkit-shots, path: shots/ }
