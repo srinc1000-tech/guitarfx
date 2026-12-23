@@ -1,6 +1,11 @@
 {
   "videos": [
     {
+      "file": "guitars-glide.mp4",
+      "size": 6390588,
+      "added": "2026-12-23"
+    },
+    {
       "file": "guitars.mp4",
       "size": 12688430,
       "added": "2026-12-22"
