@@ -471,7 +471,9 @@ const PRO_TOGGLES = { pitch: 'pcOn', flanger: 'flangerOn', chorus: 'chorusOn', d
 const FREE_LOOP_SECONDS = 30, FREE_PRESETS = 3;
 const HAS_BILLING = !!(window.NativeAudio && NativeAudio.proState);
 let proState = HAS_BILLING ? String(NativeAudio.proState()) : 'unavailable'; // pro | free | pending | unavailable
-const isPro = () => proState === 'pro' || store.get('gfx.devPro', false) === true;
+// Everything is unlocked for everyone until Pro goes on sale. Set this to false when ready to monetize.
+const PRO_OPEN = true;
+const isPro = () => PRO_OPEN || proState === 'pro' || store.get('gfx.devPro', false) === true;
 const needsPro = (t) => Object.values(PRO_TOGGLES).some((k) => t[k]);
 function enforceFree() {
   document.body.classList.toggle('pro', isPro());
@@ -495,7 +497,7 @@ function updateProUI() {
     buy.textContent = proState === 'pending' ? 'Payment pending…' : 'Unlock Pro' + (price ? ' · ' + price : '');
   } else { buy.disabled = true; buy.textContent = 'Get Pro in the Android app'; }
   $('btnRestore').hidden = !HAS_BILLING;
-  $('proStatus').textContent = pro ? (proState === 'pro' ? 'Pro is unlocked. Thank you!' : 'Pro is unlocked on this device (developer unlock).')
+  $('proStatus').textContent = pro ? (proState === 'pro' ? 'Pro is unlocked. Thank you!' : PRO_OPEN ? 'All Pro features are unlocked for now.' : 'Pro is unlocked on this device (developer unlock).')
     : proState === 'pending' ? 'Your payment is pending. Pro unlocks as soon as it goes through.'
     : 'Free version. Pro adds four pedals, the Digital Bismuth Fuzz theme, unlimited loops and presets, and recording.';
   $('btnProDrawer').hidden = pro;
@@ -517,6 +519,7 @@ function versionTap() { // 7 quick taps on the version line = developer unlock o
   const now = performance.now(); verTaps = now - verT < 800 ? verTaps + 1 : 1; verT = now;
   if (verTaps < 7) return;
   verTaps = 0;
+  if (PRO_OPEN) { toast('Pro is already unlocked for everyone', 3000); return; }
   const on = !store.get('gfx.devPro', false); store.set('gfx.devPro', on);
   toast(on ? 'Developer unlock: Pro is on for this device' : 'Developer unlock off', 3000);
   updateProUI(); enforceFree(); if (!isPro() && theme === 'bismuth') applyTheme('brain');
