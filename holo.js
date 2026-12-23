@@ -505,6 +505,7 @@ const Holo = (() => {
     zoo.addEventListener('error', () => { if (!NEWV.name) return; NEWV.have = NEWV.have.filter((n) => n !== NEWV.name); saveHave(); playSaver(0); });
     wrap.appendChild(zoo); playSaver(0);
   }
+  setInterval(() => { if (zooOn) fetchSavers(); }, 60000);   // keeps looking while the screensaver runs (at most every 10 minutes once a check worked)
   function setZoo(on) {
     if (on === zooOn) return;
     if (on) ensureZoo();
