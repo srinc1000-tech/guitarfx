@@ -453,14 +453,57 @@ const Holo = (() => {
   // ------------------------------------------------------------------ screensaver video
   // A looping hologram-creatures video inside the hologram layer, so it gets the same flip/mirror.
   // It pauses while hidden and carries on from where it stopped next time.
+  // New videos: screensaver/list.json on the website names them, newest first. When the screensaver starts, the app
+  // looks for ones it doesn't have, keeps them on the device, and plays them ahead of the built-in video.
   let zoo = null, zooOn = false, zooSince = 0;
+  const NEWV = { base: window.NativeAudio ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : 'screensaver/', have: [], at: 0, url: '', busy: false, checked: -1e9, max: 200e6 };
+  try { NEWV.have = (JSON.parse(localStorage.getItem('gfx.savers')) || []).filter((n) => typeof n === 'string'); } catch { /* none yet */ }
+  const saveHave = () => { try { localStorage.setItem('gfx.savers', JSON.stringify(NEWV.have)); } catch { /* full */ } };
+  const saverCache = () => caches.open('gfx-savers');
+  async function playSaver(i) {   // position in [...downloaded, built-in]
+    let src = 'screensaver.mp4', url = '', name = '';
+    while (i < NEWV.have.length) {
+      name = NEWV.have[i];
+      try { const r = await (await saverCache()).match('/savers/' + name); if (r) { src = url = URL.createObjectURL(await r.blob()); break; } } catch { /* storage gone */ }
+      NEWV.have.splice(i, 1); saveHave(); name = '';   // the phone cleaned it up; it downloads again later
+    }
+    const old = NEWV.url; NEWV.at = i; NEWV.url = url; NEWV.name = name;
+    zoo.loop = !NEWV.have.length; zoo.src = src;
+    if (old) URL.revokeObjectURL(old);
+    if (zooOn) { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
+  }
+  async function fetchSavers() {
+    if (NEWV.busy || !window.caches || performance.now() - NEWV.checked < 600000) return;
+    const c = navigator.connection; if (c && (c.type === 'cellular' || c.saveData)) return;   // wait for Wi-Fi
+    NEWV.busy = true;
+    try {
+      const r = await fetch(NEWV.base + 'list.json', { cache: 'no-cache' }); if (!r.ok) return;
+      let room = NEWV.max;
+      const want = (await r.json()).videos.filter((v) => /^[\w-]+\.mp4$/.test(v.file) && v.size > 0 && (room -= v.size) >= 0);
+      const box = await saverCache(), names = want.map((v) => v.file);
+      for (const n of NEWV.have.filter((n) => !names.includes(n))) await box.delete('/savers/' + n);   // taken off the list
+      NEWV.have = NEWV.have.filter((n) => names.includes(n)); saveHave();
+      if (zoo && NEWV.name && !names.includes(NEWV.name)) { zoo.loop = false; NEWV.at = -1; }   // finishes, then the list starts over
+      for (const v of want) {
+        if (NEWV.have.includes(v.file)) continue;
+        const d = await fetch(NEWV.base + v.file, { cache: 'no-store' }); if (!d.ok) continue;
+        const b = await d.blob(); if (b.size !== v.size) continue;   // cut off: try again another time
+        await box.put('/savers/' + v.file, new Response(new Blob([b], { type: 'video/mp4' }), { headers: { 'Content-Type': 'video/mp4' } }));
+        const newest = !NEWV.have.length || names.indexOf(v.file) < names.indexOf(NEWV.have[0]);
+        NEWV.have = names.filter((n) => n === v.file || NEWV.have.includes(n)); saveHave();
+        if (zoo) { zoo.loop = false; if (newest) await playSaver(0); else NEWV.at = NEWV.name ? NEWV.have.indexOf(NEWV.name) : NEWV.have.length; }
+      }
+      NEWV.checked = performance.now();
+    } catch { /* offline: the videos already here keep playing */ } finally { NEWV.busy = false; }
+  }
   function ensureZoo() {
     if (zoo || !wrap) return;
     zoo = document.createElement('video'); zoo.className = 'holoZoo'; zoo.tabIndex = -1;
     zoo.setAttribute('aria-hidden', 'true'); zoo.muted = true; zoo.loop = true; zoo.playsInline = true; zoo.preload = 'auto';
     zoo.setAttribute('muted', ''); zoo.setAttribute('playsinline', '');
-    zoo.src = 'screensaver.mp4';
-    wrap.appendChild(zoo);
+    zoo.addEventListener('ended', () => playSaver(NEWV.at < NEWV.have.length ? NEWV.at + 1 : 0));
+    zoo.addEventListener('error', () => { if (!NEWV.name) return; NEWV.have = NEWV.have.filter((n) => n !== NEWV.name); saveHave(); playSaver(0); });
+    wrap.appendChild(zoo); playSaver(0);
   }
   function setZoo(on) {
     if (on === zooOn) return;
@@ -468,7 +511,11 @@ const Holo = (() => {
     zooOn = on; zooSince = performance.now();
     if (!zoo) return;
     zoo.classList.toggle('on', on);
-    if (on) { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
+    if (on) {
+      if (NEWV.have.length && NEWV.at) playSaver(0);   // each time, the newest video comes first
+      else { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
+      fetchSavers();
+    }
     else setTimeout(() => { if (!zooOn) zoo.pause(); }, 1300);   // after the fade-out
   }
 
@@ -633,7 +680,7 @@ const Holo = (() => {
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, flash, nativeMotion, setZoo, ensureZoo, get zooOn() { return zooOn; }, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
+    S, GLB, flash, nativeMotion, setZoo, ensureZoo, NEWV, get zooOn() { return zooOn; }, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
