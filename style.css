@@ -10,7 +10,7 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-body { display: grid; grid-template-rows: auto 1fr; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 button, select, input { font: inherit; color: inherit; }
 button, .btn { background: #1a2129; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; user-select: none; }
 button:active { transform: scale(0.96); }
@@ -515,7 +515,7 @@ body[data-theme="bismuth"] .drawer h2 { color: var(--gold); }
 body[data-theme="bismuth"] .startbtn { background: linear-gradient(135deg, #f3d08c, #c792ff 55%, #5a8cff); color: #140c22; border-color: #000; }
 body[data-theme="bismuth"] .pedal.output { width: 150px; }
 /* narrow landscape phones (iPhone 8 / SE: 667 px wide): keep every top-bar button on screen */
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .top { gap: 5px; padding: 5px 6px; }
   .brand .bname { display: none; }
   .meters { min-width: 46px; max-width: 96px; }
@@ -870,3 +870,14 @@ body[data-theme="bismuth"] .pedal.octave { --iri2: linear-gradient(180deg, #ff9d
 .namrow .del { padding: 4px 9px; color: #ff8a9b; }
 .pedal.amp .psub.nam { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; max-width: 290px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #namChan[hidden] { display: none; }
+
+/* phones held upright: pedals on top, looper + metronome underneath */
+@media (orientation: portrait) {
+  .stage, .stage.collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .stage .side, .stage.collapsed .side { width: auto; min-width: 0; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: space-evenly; gap: 14px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); overflow: visible; }
+  .stage .side .looper { width: 220px; flex: none; } .stage .side .looper .lhead { padding-left: 0; }
+  .stage .side .metro { flex: 0 1 270px; min-width: 0; display: flex; }
+  .stage.collapsed .lhead, .stage.collapsed .lbtns { display: flex; } .stage.collapsed .mini { display: flex; } .stage.collapsed .ringwrap { width: 118px; height: 118px; }
+  .pedal { height: min(460px, calc(100dvh - 330px)); }
+  .jarart, .crystalart { height: clamp(84px, calc(min(460px, 100dvh - 330px) - 215px), 140px); }
+}
