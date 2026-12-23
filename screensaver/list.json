@@ -1,6 +1,11 @@
 {
   "videos": [
     {
+      "file": "guitars.mp4",
+      "size": 12688430,
+      "added": "2026-12-22"
+    },
+    {
       "file": "free-creatures-3.mp4",
       "size": 11482419,
       "added": "2026-12-22"
