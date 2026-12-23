@@ -699,20 +699,22 @@ class Synth {
   }
 }
 
-// ---------------------------------------------------------------- Keyboard sampler: recorded instrument notes (Fluid R3 GM, CC BY 3.0)
-// One recording every 3 semitones, pitched to the key in between; held instruments loop seamlessly.
+// ---------------------------------------------------------------- Keyboard sampler: recorded instrument notes 
+// A recording every few keys, pitched to the keys in between, at up to three playing strengths (v = the hardest
+// velocity it covers) and sometimes with alternating takes; held instruments loop seamlessly.
 // Falls back to the synth while an instrument is still loading.  C++: sampler.hpp mirrors this class.
-const SMP_VOICES = 16, SMP_REL = [0.3, 0.06, 0.35, 0.15, 0.12, 0.45], SMP_GAIN = 0.75, SMP_TRIM = [1, 0.85, 0.55, 0.85, 1, 0.9];
+const SMP_VOICES = 16, SMP_REL = [0.3, 0.06, 0.35, 0.15, 0.12, 0.45], SMP_GAIN = 0.75, SMP_TRIM = [1.1, 0.26, 0.9, 0.85, 1.4, 1.05],
+  SMP_VCURVE = [1.4, 0.3, 1.4, 1.4, 1.2, 1.2];
 class Sampler {
   constructor(fs) {
     this.fs = fs; this.sound = 0; this.age = 0;
     this.inst = [null, null, null, null, null, null];
-    this.synth = new Synth(fs);
+    this.synth = new Synth(fs); this.rr = 0;
     this.v = [];
     for (let i = 0; i < SMP_VOICES; i++) this.v.push({ on: false, note: 0, stage: 0, env: 0, age: 0, d: null, sc: 1, base: 0, n: 0, ls: 0, le: 0, pos: 0, step: 1, g: 0, lpA: 1, lp: 0, relC: 0 });
     this.atkInc = 1 / (0.002 * fs);
   }
-  load(i, data, sr, notes) { if (i >= 0 && i < 6) this.inst[i] = { d: data, sc: data instanceof Int16Array ? 1 / 32768 : 1, sr, notes }; }
+  load(i, data, sr, notes) { if (i >= 0 && i < 6) this.inst[i] = { d: data, sc: data instanceof Int16Array ? 1 / 32768 : 1, sr, notes, multi: notes.some((n) => (n.v || 127) < 127) }; }
   setSound(s) {
     s = clamp(s | 0, 0, 5);
     if (s === this.sound) return;
@@ -723,16 +725,20 @@ class Sampler {
     if (vel <= 0) { this.noteOff(n); return; }
     const I = this.inst[this.sound];
     if (!I) { this.synth.note(n, vel); return; }
-    let best = I.notes[0];
+    let best = I.notes[0], takes = 0;
     for (const s of I.notes) if (Math.abs(s.m - n) < Math.abs(best.m - n)) best = s;
+    const m = best.m;   // notes are sorted by key, then strength: the softest layer that still covers this velocity
+    for (const s of I.notes) if (s.m === m) { best = s; if ((s.v || 127) >= vel) break; }
+    for (const s of I.notes) if (s.m === m && s.v === best.v) takes++;
+    if (takes > 1) { let k = this.rr++ % takes; for (const s of I.notes) if (s.m === m && s.v === best.v && k-- === 0) { best = s; break; } }
     let v = this.v.find((x) => x.on && x.note === n);
     if (!v) v = this.v.find((x) => !x.on);
     if (!v) { v = this.v[0]; for (const x of this.v) if (x.age < v.age) v = x; }
-    const vv = vel / 127, fc = 1500 + 18000 * vv * vv;
+    const vv = vel / 127, fc = I.multi || this.sound === 1 ? 9000 + 12000 * vv : 1500 + 18000 * vv * vv;   // real layers bring their own brightness
     v.on = true; v.note = n; v.stage = 1; v.env = 0; v.age = ++this.age;
     v.d = I.d; v.sc = I.sc; v.base = best.s; v.n = best.n; v.ls = best.ls; v.le = best.le;
     v.pos = 0; v.step = Math.pow(2, (n - best.m) / 12) * I.sr / this.fs;
-    v.g = Math.pow(vv, 1.4) * SMP_GAIN * SMP_TRIM[this.sound]; v.lpA = Math.min(1, 1 - Math.exp(-TWO_PI * fc / this.fs)); v.lp = 0;
+    v.g = Math.pow(vv, SMP_VCURVE[this.sound]) * SMP_GAIN * SMP_TRIM[this.sound]; v.lpA = Math.min(1, 1 - Math.exp(-TWO_PI * fc / this.fs)); v.lp = 0;
     v.relC = Math.exp(-1 / (SMP_REL[this.sound] * this.fs));
   }
   noteOff(n) { for (const v of this.v) if (v.on && v.note === n && v.stage < 3) v.stage = 3; this.synth.noteOff(n); }

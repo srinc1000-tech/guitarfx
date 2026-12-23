@@ -17,8 +17,8 @@ object NativeEngine {
     @JvmStatic external fun startRecording()
     @JvmStatic external fun stopRecording(path: String): Float
     @JvmStatic external fun exportLoop(path: String): Int
-    @JvmStatic external fun kbLoad(sound: Int, pcm: ShortArray, sampleRate: Int, notes: IntArray): Boolean
-    @JvmStatic external fun drumLoad(pcm: ShortArray, sampleRate: Int, hits: IntArray): Boolean
+    @JvmStatic external fun kbLoad(sound: Int, ogg: ByteArray, notes: IntArray): Boolean
+    @JvmStatic external fun drumLoad(ogg: ByteArray, hits: IntArray): Boolean
     @JvmStatic external fun drumLoaded(): Boolean
     @JvmStatic external fun namLoad(path: String, light: Boolean): String
     @JvmStatic external fun namInfo(): FloatArray

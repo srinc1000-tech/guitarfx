@@ -1,5 +1,5 @@
-// Loboto-Tone keyboard sampler: recorded instrument notes (Fluid R3 GM, CC BY 3.0), one every 3 semitones,
-// pitched to the key in between; held instruments loop seamlessly.  Falls back to the synth while loading.
+// Loboto-Tone keyboard sampler: recorded instrument notes every few keys, pitched to the keys in between,
+// at up to three playing strengths and sometimes with alternating takes; held instruments loop seamlessly.  Falls back to the synth while loading.
 // Mirrors class Sampler in engine.js (parity-tested).
 // Threading: the UI thread loads an instrument once and publishes it with an atomic pointer; it is never freed
 // while the engine lives, so voices can keep raw pointers into it.
@@ -13,11 +13,12 @@ namespace gfx {
 
 constexpr int SMP_VOICES = 16, SMP_NSOUNDS = 6;
 static const double SMP_REL[SMP_NSOUNDS] = {0.3, 0.06, 0.35, 0.15, 0.12, 0.45};
-static const double SMP_TRIM[SMP_NSOUNDS] = {1, 0.85, 0.55, 0.85, 1, 0.9};
+static const double SMP_TRIM[SMP_NSOUNDS] = {1.1, 0.26, 0.9, 0.85, 1.4, 1.05};
+static const double SMP_VCURVE[SMP_NSOUNDS] = {1.4, 0.3, 1.4, 1.4, 1.2, 1.2};
 constexpr double SMP_GAIN = 0.75;
 
-struct SmpNote { int m, s, n, ls, le; };
-struct SmpInst { std::vector<int16_t> d; double sr; std::vector<SmpNote> notes; };
+struct SmpNote { int m, v, s, n, ls, le; };   // key, hardest velocity it covers, start, length, loop start, loop end
+struct SmpInst { std::vector<int16_t> d; double sr; std::vector<SmpNote> notes; bool multi = false; };
 
 class Sampler {
  public:
@@ -32,6 +33,7 @@ class Sampler {
   bool load(int i, std::vector<int16_t>&& d, double sr, std::vector<SmpNote>&& notes) {
     if (i < 0 || i >= SMP_NSOUNDS || inst[i].load() || notes.empty()) return false;
     auto* I = new SmpInst{std::move(d), sr, std::move(notes)};
+    for (const auto& s : I->notes) if (s.v < 127) I->multi = true;
     inst[i].store(I, std::memory_order_release);
     return true;
   }
@@ -50,15 +52,20 @@ class Sampler {
     if (!I) { synth.note(n, vel); return; }
     const SmpNote* best = &I->notes[0];
     for (const auto& s : I->notes) if (std::abs(s.m - n) < std::abs(best->m - n)) best = &s;
+    const int m = best->m; int takes = 0;   // sorted by key, then strength: the softest layer that still covers this velocity
+    for (const auto& s : I->notes) if (s.m == m) { best = &s; if (s.v >= vel) break; }
+    const int lay = best->v;
+    for (const auto& s : I->notes) if (s.m == m && s.v == lay) takes++;
+    if (takes > 1) { int k = (int)(rr++ % takes); for (const auto& s : I->notes) if (s.m == m && s.v == lay && k-- == 0) { best = &s; break; } }
     Voice* v = nullptr;
     for (auto& x : V) if (x.on && x.note == n) { v = &x; break; }
     if (!v) for (auto& x : V) if (!x.on) { v = &x; break; }
     if (!v) { v = &V[0]; for (auto& x : V) if (x.age < v->age) v = &x; }
-    const double vv = vel / 127.0, fc = 1500 + 18000 * vv * vv;
+    const double vv = vel / 127.0, fc = I->multi || sound == 1 ? 9000 + 12000 * vv : 1500 + 18000 * vv * vv;
     v->on = true; v->note = n; v->stage = 1; v->env = 0; v->age = ++age;
     v->d = I->d.data(); v->base = best->s; v->n = best->n; v->ls = best->ls; v->le = best->le;
     v->pos = 0; v->step = std::pow(2.0, (n - best->m) / 12.0) * I->sr / fs;
-    v->g = std::pow(vv, 1.4) * SMP_GAIN * SMP_TRIM[sound]; v->lpA = std::min(1.0, 1 - std::exp(-TWO_PI * fc / fs)); v->lp = 0;
+    v->g = std::pow(vv, SMP_VCURVE[sound]) * SMP_GAIN * SMP_TRIM[sound]; v->lpA = std::min(1.0, 1 - std::exp(-TWO_PI * fc / fs)); v->lp = 0;
     v->relC = std::exp(-1 / (SMP_REL[sound] * fs));
   }
   void noteOff(int n) { for (auto& v : V) if (v.on && v.note == n && v.stage < 3) v.stage = 3; synth.noteOff(n); }
@@ -94,7 +101,7 @@ class Sampler {
   double fs; Synth synth;
   std::atomic<SmpInst*> inst[SMP_NSOUNDS];
   Voice V[SMP_VOICES];
-  int sound = 0; long age = 0; double atkInc;
+  int sound = 0; long age = 0; unsigned rr = 0; double atkInc;
 };
 
 }  // namespace gfx

@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "engine.hpp"
+#include "ogg.hpp"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BrainJarFX", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BrainJarFX", __VA_ARGS__)
@@ -402,16 +403,23 @@ JNIEXPORT jfloat JNICALL Java_com_brainjar_fx_NativeEngine_studioExport(JNIEnv* 
   return (float)data.size() / (float)g.engine->sampleRate();
 }
 
-// keyboard instrument samples: pcm (16-bit mono at sr) + notes as flat [m, s, n, ls, le, ...]
-JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoad(JNIEnv* env, jclass, jint i, jshortArray pcm, jint sr, jintArray notes) {
-  const int n = env->GetArrayLength(pcm), k = env->GetArrayLength(notes);
-  std::vector<int16_t> d((size_t)n);
-  env->GetShortArrayRegion(pcm, 0, n, (jshort*)d.data());
+// Ogg Vorbis file -> 16-bit mono
+static bool decodeOgg(JNIEnv* env, jbyteArray ogg, std::vector<int16_t>& d, int& sr) {
+  std::vector<uint8_t> b((size_t)env->GetArrayLength(ogg));
+  env->GetByteArrayRegion(ogg, 0, (jsize)b.size(), (jbyte*)b.data());
+  return gfx::oggDecode(b.data(), (int)b.size(), d, sr);
+}
+
+// keyboard instrument samples: Ogg file + notes as flat [m, v, s, n, ls, le, ...]
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoad(JNIEnv* env, jclass, jint i, jbyteArray ogg, jintArray notes) {
+  std::vector<int16_t> d; int sr = 0;
+  if (!decodeOgg(env, ogg, d, sr)) return JNI_FALSE;
+  const int n = (int)d.size(), k = env->GetArrayLength(notes);
   std::vector<jint> raw((size_t)k);
   env->GetIntArrayRegion(notes, 0, k, raw.data());
   std::vector<gfx::SmpNote> ns;
-  for (int j = 0; j + 4 < k; j += 5) {
-    gfx::SmpNote t{raw[j], raw[j + 1], raw[j + 2], raw[j + 3], raw[j + 4]};
+  for (int j = 0; j + 5 < k; j += 6) {
+    gfx::SmpNote t{raw[j], raw[j + 1], raw[j + 2], raw[j + 3], raw[j + 4], raw[j + 5]};
     if (t.s < 0 || t.n < 4 || t.s + t.n > n || (t.le > 0 && (t.ls < 1 || t.le > t.n || t.ls >= t.le))) continue;
     ns.push_back(t);
   }
@@ -425,15 +433,15 @@ JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_kbLoaded(JNIEnv*, j
   return g.engine && g.engine->kb.loaded(i) ? JNI_TRUE : JNI_FALSE;
 }
 
-// recorded drum hits: pcm + flat [drum, strength, start, length, 0, ...]
-JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_drumLoad(JNIEnv* env, jclass, jshortArray pcm, jint sr, jintArray hits) {
-  const int n = env->GetArrayLength(pcm), k = env->GetArrayLength(hits);
-  std::vector<int16_t> d((size_t)n);
-  env->GetShortArrayRegion(pcm, 0, n, (jshort*)d.data());
+// recorded drum hits: Ogg file + flat [drum, strength, start, length, ...]
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_drumLoad(JNIEnv* env, jclass, jbyteArray ogg, jintArray hits) {
+  std::vector<int16_t> d; int sr = 0;
+  if (!decodeOgg(env, ogg, d, sr)) return JNI_FALSE;
+  const int n = (int)d.size(), k = env->GetArrayLength(hits);
   std::vector<jint> raw((size_t)k);
   env->GetIntArrayRegion(hits, 0, k, raw.data());
   std::vector<gfx::DrumHit> hs;
-  for (int j = 0; j + 4 < k; j += 5) hs.push_back({raw[j], raw[j + 1], raw[j + 2], raw[j + 3]});
+  for (int j = 0; j + 3 < k; j += 4) if (raw[j + 2] >= 0 && raw[j + 3] > 0 && raw[j + 2] + raw[j + 3] <= n) hs.push_back({raw[j], raw[j + 1], raw[j + 2], raw[j + 3]});
   std::lock_guard<std::mutex> lk(gLock);
   if (!g.engine) g.engine.reset(new gfx::Engine(48000));
   return g.engine->st.loadDrums(std::move(d), (double)sr, hs) ? JNI_TRUE : JNI_FALSE;

@@ -632,7 +632,7 @@ async function openStudio() {
   open = true; root.hidden = false;
   buildHeads(); renderHeads(); layout();
   if (!ctx) { toast('Power up first (top-right button) to record and play', 3500); return; }
-  sr = ctx.sampleRate; kbPrepare(DRUMS);
+  sr = ctx.sampleRate; kbPrepare(DRUMS); if (NATIVE) kbPrepare(params.kbSound | 0);   // ready before the keyboard opens
   if (!NATIVE) autoLat = Math.round(((ctx.baseLatency || 0.01) + (ctx.outputLatency || 0.02)) * 1000 + 12);
   if (!loadedOnce) {
     loadedOnce = true;
@@ -655,7 +655,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && ope
 // ------------------------------------------------------------------ keyboards
 const KB_SOUNDS = ['Piano', 'Organ', 'E-piano', 'Synth', 'Bass', 'Strings'], KB_FREE = 1;
 const KB_KEYS = ['piano', 'organ', 'epiano', 'synth', 'bass', 'strings', 'drums'], DRUMS = 6;   // 6 = the recorded drum kit
-// recorded instrument notes (Fluid R3 GM, CC BY 3.0); the synth plays until a sound has loaded
+// recorded instrument notes (sources: see the credits in the menu); the synth plays until a sound has loaded
 const kbState = [0, 0, 0, 0, 0, 0, 0];   // 0 not loaded, 1 loading, 2 ready
 let kbCtx = null;
 window.onKbLoaded = (i, ok) => { kbState[i] = ok ? 2 : 0; if (kbOpen) renderKbSounds(); };
@@ -700,9 +700,9 @@ async function kbPrepare(i) {
       try { const bytes = await fetch(`samples/${KB_KEYS[i]}.${ext}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }); buf = await decodeAt(bytes, idx.sr); break; } catch (e) { /* try the other format */ }
     }
     if (!buf) throw new Error('no format decoded');
-    const data = new Float32Array(buf.getChannelData(0));
-    const shift = alignShift(data, idx.fp, idx.fpAt);
-    const notes = idx.notes.map((n) => ({ ...n, s: n.s + shift }));
+    const f = buf.getChannelData(0), sf = alignShift(f, idx.fp, idx.fpAt), data = new Int16Array(f.length);   // 16-bit: half the memory
+    for (let k = 0; k < f.length; k++) data[k] = Math.max(-32768, Math.min(32767, Math.round(f[k] * 32768)));
+    const notes = idx.notes.map((n) => ({ ...n, s: n.s + sf }));
     send({ type: i === DRUMS ? 'drumLoad' : 'kbLoad', i, data, sr: buf.sampleRate, notes }, [data.buffer]);
     kbState[i] = 2;
   } catch (e) { kbState[i] = 0; }

@@ -15,7 +15,8 @@ target_include_directories(nam SYSTEM PUBLIC "${TP}/nam" "${TP}/eigen" "${TP}/na
 target_compile_definitions(nam PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST)
 target_compile_options(nam PRIVATE -O3 -ffast-math -fno-finite-math-only -w)
 
-add_library(brainjar SHARED audio.cpp)
+set_source_files_properties(ogg.cpp PROPERTIES COMPILE_OPTIONS "-O3;-w")
+add_library(brainjar SHARED audio.cpp ogg.cpp)
 target_compile_options(brainjar PRIVATE -O2 -Wall)
 # whole archive: the model types register themselves in static initialisers
 target_link_libraries(brainjar oboe::oboe log -Wl,--whole-archive nam -Wl,--no-whole-archive)
