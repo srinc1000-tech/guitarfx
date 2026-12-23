@@ -3,6 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<script>
+// Phones in a browser: draw the page at least 844 px wide (sideways) or 560 px wide (upright) and shrink it to fit, so small
+// screens like the iPhone 8 show the whole top bar and full pedals. The fixed scale also stops Safari zooming in on menus.
+(function () {
+  if (window.NativeAudio || !(navigator.maxTouchPoints > 0) || Math.min(screen.width, screen.height) >= 560) return;
+  var m = document.querySelector('meta[name=viewport]'), q = matchMedia('(orientation: landscape)'), last = '';
+  function fit() {
+    var land = q.matches, real = Math[land ? 'max' : 'min'](screen.width, screen.height), w = Math.max(land ? 844 : 560, real), z = (real / w).toFixed(4);
+    var c = 'width=' + w + ', initial-scale=' + z + ', minimum-scale=' + z + ', maximum-scale=' + z + ', viewport-fit=cover, user-scalable=no';
+    if (c !== last) m.setAttribute('content', last = c);
+  }
+  fit(); if (q.addEventListener) q.addEventListener('change', fit); else q.addListener(fit);
+  addEventListener('orientationchange', function () { setTimeout(fit, 300); });
+})();
+</script>
 <meta name="theme-color" content="#07090c">
 <title>Loboto-Tone</title>
 <link rel="manifest" href="manifest.webmanifest">
