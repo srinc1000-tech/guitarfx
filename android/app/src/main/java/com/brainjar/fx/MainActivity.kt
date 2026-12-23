@@ -186,10 +186,11 @@ class MainActivity : Activity() {
     override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
-    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion) }
+    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause() }
     override fun onStart() {
         super.onStart(); if (wantAudio) NativeEngine.start(externalInputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
+        if (::foot.isInitialized) foot.resume()
         if (::billing.isInitialized) billing.refresh() // a pending payment may have gone through
     }
 

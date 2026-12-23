@@ -24,6 +24,7 @@ import android.os.ParcelUuid
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Foot controllers and MIDI keyboards: USB MIDI (opened automatically when plugged in) and Bluetooth LE MIDI
@@ -44,7 +45,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
 
     private val mm: MidiManager? = act.getSystemService(Context.MIDI_SERVICE) as? MidiManager
     private val handler = Handler(Looper.getMainLooper())
-    private val open = HashMap<Int, MidiDevice>()
+    private val open = ConcurrentHashMap<Int, MidiDevice>()
     private val ports = HashMap<Int, MutableList<MidiOutputPort>>()
     private val prefs = act.getSharedPreferences("foot", Context.MODE_PRIVATE)
     @Volatile private var status = "none"
@@ -57,7 +58,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
     fun statusJson(): String = JSONObject().put("status", status).put("name", name).put("devices", choices).put("saved", savedJson()).toString()
 
     // Bluetooth devices connected before, newest first: [{a: address, n: name}]. All of them reconnect by themselves.
-    private val addrId = HashMap<String, Int>()      // address -> open MIDI device
+    private val addrId = ConcurrentHashMap<String, Int>()      // address -> open MIDI device
     private var pending: String? = null              // a quiet reconnect that is under way
     private var pendingAt = 0L
     private var foreground = true
