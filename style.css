@@ -888,3 +888,7 @@ body[data-theme="bismuth"] .pedal.octave { --iri2: linear-gradient(180deg, #ff9d
 .fsaved { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12.5px; } .fsaved b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fsaved span { flex: 1; font-size: 11px; color: var(--dim); } .fsaved.on span { color: var(--fluid); } .fsaved button.sm { width: auto; height: auto; flex: none; padding: 5px 10px; font-size: 11px; }
 
 .awakevid { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.02; pointer-events: none; z-index: 9999; }
+
+#updBar { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; background: #10161c; border: 1px solid var(--fluid); border-radius: 14px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 24px #000a; }
+#updBar[hidden] { display: none; }
+#updBar button { width: auto; padding: 7px 12px; }

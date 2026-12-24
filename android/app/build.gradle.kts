@@ -29,6 +29,12 @@ android {
             keyPassword = "brainjarfx"
         }
     }
+    // "side" is the APK from the website, which updates itself; "play" is for Google Play, which does the updating.
+    flavorDimensions += "store"
+    productFlavors {
+        create("side") { dimension = "store" }
+        create("play") { dimension = "store" }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false

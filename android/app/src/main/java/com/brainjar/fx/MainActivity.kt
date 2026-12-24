@@ -47,14 +47,16 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private val namLib by lazy { NamLibrary(this) { o -> web.post { web.evaluateJavascript("window.onNam && window.onNam($o)", null) } } }
     private var webFile: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private var picking = false   // the file picker is open over the app: not the moment to update
     private fun pickFile(code: Int, many: Boolean) = try {
         @Suppress("DEPRECATION")
         startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
-            .setType("*/*").putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, many), code); true
+            .setType("*/*").putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, many), code); picking = true; true
     } catch (e: Exception) { false }
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        picking = false
         val clip = data?.clipData
         val uris = if (resultCode != RESULT_OK) emptyList() else if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data?.data)
         when (requestCode) {
@@ -66,6 +68,7 @@ class MainActivity : Activity() {
     private var wantAudio = false
     private lateinit var billing: Billing
     private lateinit var foot: FootMidi
+    private lateinit var updater: Updater
     private var sensors: SensorManager? = null
     private var accel: Sensor? = null
     private var lastMotion = 0L
@@ -132,6 +135,7 @@ class MainActivity : Activity() {
             web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }
         }
         foot = FootMidi(this) { code -> web.post { web.evaluateJavascript(code, null) } }
+        updater = Updater(this) { o -> web.post { web.evaluateJavascript("window.onUpdate && window.onUpdate($o)", null) } }
         web.addJavascriptInterface(Bridge(), "NativeAudio")
         setContentView(web)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
@@ -189,11 +193,12 @@ class MainActivity : Activity() {
     override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
-    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause() }
+    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
     override fun onStart() {
         super.onStart(); if (wantAudio) NativeEngine.start(externalInputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
         if (::foot.isInitialized) foot.resume()
+        if (::updater.isInitialized) updater.started()
         if (::billing.isInitialized) billing.refresh() // a pending payment may have gone through
     }
 
@@ -227,6 +232,13 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNative() = true
         @JavascriptInterface fun version(): String =
             try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
+        // ---- updates (website version only; "" on Google Play)
+        @JavascriptInterface fun updState(): String = updater.state()
+        @JavascriptInterface fun updCheck() = updater.check()
+        @JavascriptInterface fun updInstall() { runOnUiThread { updater.install() } }
+        @JavascriptInterface fun updAuto(on: Boolean) = updater.setAuto(on)
+        @JavascriptInterface fun updSafe(safe: Boolean) = updater.setSafe(safe)
 
         // ---- Lobotone Pro (Google Play one-time purchase)
         @JavascriptInterface fun proState(): String = billing.state

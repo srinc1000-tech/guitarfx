@@ -184,6 +184,12 @@
     <p class="dim" id="noTakes">Tap the red record button to capture what you hear (guitar + loop, no click).</p>
     <ul id="takes"></ul>
   </section>
+  <section id="updSec" hidden>
+    <h3>App updates</h3>
+    <p class="dim" id="updText"></p>
+    <div class="row"><button id="updBtn">Check for updates</button></div>
+    <label class="chk"><input type="checkbox" id="updAuto"> Update by itself: downloads on Wi-Fi, installs after you leave the app (never while a loop or unsaved song would be lost)</label>
+  </section>
   <section>
     <h3>About</h3>
     <p class="dim small">Bismuth crystal animation: made by the app's creator with Google Gemini.<br>Hologram brain: shape from the MNI ICBM152 average brain. Copyright (C) 1993&ndash;2009 Louis Collins, McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University. Permission to use, copy, modify, and distribute this software and its documentation for any purpose and without fee is hereby granted, provided that the above copyright notice appear in all copies.<br>Michroma font: SIL Open Font License.</p>
@@ -191,6 +197,8 @@
   <section class="dim small"><span id="verLine" class="verline">Loboto-Tone</span> · <a href="https://srinc1000-tech.github.io/guitarfx/privacy.html" target="_blank" rel="noopener" class="privlink">Privacy policy</a><br>Drum sounds: Virtuosity Drums (public domain, CC0), played by Austin McMahon<br>Neural amp: Neural Amp Modeler by Steven Atkinson (MIT license), Eigen (MPL2)<br>Keyboard sounds, all adapted: piano from Salamander Grand Piano by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener" class="privlink">CC BY 3.0</a>); e-piano from <a href="https://github.com/sfzinstruments/jlearman.jRhodes3d" target="_blank" rel="noopener" class="privlink">jRhodes3d</a> by Jeff Learman (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" class="privlink">CC BY 4.0</a>); bass from Growlybass by Karoryfer (CC0); strings from VSCO 2 CE by Versilian Studios (CC0); organ made with setBfree; synth from Fluid R3 GM by Frank Wen, rendered by Benjamin Gleitzman (CC BY 3.0)</section>
   <section class="dim small">Turn a knob by dragging up or down. Double-tap a knob to reset it. Tap a footswitch to turn a pedal on or off.</section>
 </aside>
+
+<div id="updBar" hidden><span id="updBarText"></span><button id="updBarYes">Update</button><button id="updBarNo">Later</button></div>
 
 <!-- neural amp captures -->
 <div class="overlay footscreen" id="namScreen" hidden>

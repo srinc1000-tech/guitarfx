@@ -514,6 +514,40 @@ window.onProChanged = (state) => {
   if (!was && isPro()) { closeUpgrade(); toast('Loboto-Tone Pro unlocked. Enjoy!', 3500); }
   else if (proState === 'pending') toast('Payment pending. Pro unlocks when it goes through.', 4000);
 };
+// ------------------------------------------------------------------ app updates (Android app from the website only)
+let upd = null, updLater = 0;
+const updCanAuto = () => upd.auto && upd.silent && upd.allowed;
+function showUpdate() {
+  $('updSec').hidden = !upd; if (!upd) return;
+  const b = upd.build, can = updCanAuto();
+  $('updText').textContent = `This is build ${upd.mine}. ` + ({
+    idle: '', checking: 'Looking for a newer one…', latest: 'It is the newest.', downloading: `Downloading build ${b}… ${upd.percent}%`,
+    wifi: `Build ${b} is out. It downloads on Wi-Fi, or tap to get it now.`, installing: `Installing build ${b}… The app closes; open it again in a few seconds.`,
+    ready: `Build ${b} is ready. ` + (can ? 'It installs after you leave the app, or tap to do it now.' : upd.allowed ? 'Tap Update now.' : 'Tap Update now, then allow Loboto-Tone to install its own updates. Android asks this once.'),
+    error: 'Could not check just now. Is the phone online?',
+  }[upd.status] || '');
+  const busy = ['checking', 'downloading', 'installing'].includes(upd.status);
+  $('updBtn').disabled = busy; $('updBtn').textContent = upd.status === 'ready' ? 'Update now' : upd.status === 'wifi' ? 'Download now' : 'Check for updates';
+  $('updAuto').checked = upd.auto;
+  // ask in the open only when it can't do it alone, and not while someone is playing
+  $('updBarText').textContent = `Build ${b} of Loboto-Tone is ready.`;
+  $('updBar').hidden = !(upd.status === 'ready' && upd.auto && !can && updLater !== b) || (typeof Holo !== 'undefined' && Holo.showing);
+}
+window.onUpdate = (s) => { upd = s; showUpdate(); if (s.updated) toast(`Loboto-Tone updated itself to build ${s.mine}`, 4000); };
+function updateNow() { if (upd.status === 'ready') NativeAudio.updInstall(); else NativeAudio.updCheck(); }
+function setupUpdates() {
+  if (!window.NativeAudio || !NativeAudio.updState) return;
+  const s = NativeAudio.updState(); if (!s) return;   // Google Play version
+  window.onUpdate(JSON.parse(s));
+  $('updBtn').addEventListener('click', updateNow); $('updBarYes').addEventListener('click', updateNow);
+  $('updBarNo').addEventListener('click', () => { updLater = upd.build; showUpdate(); });
+  $('updAuto').addEventListener('change', (e) => NativeAudio.updAuto(e.target.checked));
+  let last = null;
+  setInterval(() => {   // tells the app whether closing it would lose something
+    const st = window.StudioUI && StudioUI._state, safe = !loopInUse() && !$('btnRec').classList.contains('on') && !(st && (st.dirty || st.st));
+    if (safe !== last) NativeAudio.updSafe(last = safe);
+  }, 500);
+}
 let verTaps = 0, verT = 0;
 function versionTap() { // 7 quick taps on the version line = developer unlock on this device
   const now = performance.now(); verTaps = now - verT < 800 ? verTaps + 1 : 1; verT = now;
@@ -1240,6 +1274,7 @@ function init() {
   $('upClose').addEventListener('click', closeUpgrade);
   $('btnProDrawer').addEventListener('click', () => openUpgrade());
   $('verLine').addEventListener('click', versionTap);
+  setupUpdates();
   $('verLine').textContent = 'Loboto-Tone ' + (window.NativeAudio && NativeAudio.version ? 'v' + NativeAudio.version() : 'web version');
   if (!isPro() && theme === 'bismuth') theme = 'brain';
   updateProUI(); enforceFree();
