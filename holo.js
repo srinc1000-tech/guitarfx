@@ -485,7 +485,7 @@ const Holo = (() => {
   }
   async function fetchSavers() {
     if (NEWV.busy || !window.caches || performance.now() - NEWV.checked < 600000) return;
-    const c = navigator.connection; if (c && (c.type === 'cellular' || c.saveData)) return;   // wait for Wi-Fi
+    const c = navigator.connection; if (c && c.saveData) return;   // any connection will do, unless the phone's Data Saver is on
     NEWV.busy = true;
     try {
       const r = await fetch(NEWV.base + 'list.json', { cache: 'no-cache' }); if (!r.ok) return;

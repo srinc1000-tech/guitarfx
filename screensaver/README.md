@@ -1,6 +1,6 @@
 # Screensaver videos
 
-The Loboto-Tone app checks `list.json` when its hologram screensaver starts, downloads new videos over Wi-Fi and plays the newest first. No app build is needed.
+The Loboto-Tone app checks `list.json` when its hologram screensaver starts, downloads new videos over any connection and plays the newest first. No app build is needed.
 
 To add one:
 
