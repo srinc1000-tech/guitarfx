@@ -36,6 +36,7 @@ android {
         create("play") { dimension = "store" }
     }
     buildTypes {
+        debug { signingConfig = signingConfigs.getByName("sideload") }
         release {
             isMinifyEnabled = false
             // The Play bundle is built unsigned and signed afterwards with the private upload key
