@@ -119,6 +119,9 @@ class MainActivity : Activity() {
         // without this the page's name / confirm boxes and file inputs silently do nothing
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         web.webChromeClient = object : android.webkit.WebChromeClient() {
+            // instead of Android's grey play-button picture while a video opens
+            private val noPoster = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+            override fun getDefaultVideoPoster(): android.graphics.Bitmap = noPoster
             override fun onShowFileChooser(v: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, p: FileChooserParams): Boolean {
                 webFile?.onReceiveValue(null); webFile = cb
                 if (!pickFile(PICK_WEB, false)) { webFile = null; return false }

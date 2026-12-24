@@ -455,11 +455,22 @@ const Holo = (() => {
   // It pauses while hidden and carries on from where it stopped next time.
   // New videos: screensaver/list.json on the website names them, newest first. When the screensaver starts, the app
   // looks for ones it doesn't have, keeps them on the device, and plays them ahead of the built-in video.
-  let zoo = null, zooOn = false, zooSince = 0;
-  const NEWV = { base: window.NativeAudio ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : 'screensaver/', have: [], at: 0, url: '', busy: false, checked: -1e9, max: 200e6 };
+  // Two video players take turns: the next video loads unseen and fades in over the last picture of the one before.
+  let zoo = null, zooBox = null, zooPair = [], zooOn = false, zooSince = 0;
+  const NEWV = { base: window.NativeAudio ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : 'screensaver/', have: [], at: 0, name: '', busy: false, checked: -1e9, max: 200e6 };
   try { NEWV.have = (JSON.parse(localStorage.getItem('gfx.savers')) || []).filter((n) => typeof n === 'string'); } catch { /* none yet */ }
   const saveHave = () => { try { localStorage.setItem('gfx.savers', JSON.stringify(NEWV.have)); } catch { /* full */ } };
   const saverCache = () => caches.open('gfx-savers');
+  function unload(v) {
+    v.classList.remove('live'); v.pause(); if (v.getAttribute('src')) { v.removeAttribute('src'); v.load(); }
+    if (v.zurl) { URL.revokeObjectURL(v.zurl); v.zurl = ''; }
+  }
+  function reveal(v) {   // its first picture is on screen: fade it in, then empty the other player
+    if (v !== zoo || !zooOn || v.classList.contains('live')) return;
+    const o = zooPair[v === zooPair[0] ? 1 : 0];
+    v.style.zIndex = 2; o.style.zIndex = 1; v.classList.add('live');
+    setTimeout(() => { if (o !== zoo) unload(o); }, 900);
+  }
   async function playSaver(i) {   // position in [...downloaded, built-in]
     let src = 'screensaver.mp4', url = '', name = '';
     while (i < NEWV.have.length) {
@@ -467,9 +478,9 @@ const Holo = (() => {
       try { const r = await (await saverCache()).match('/savers/' + name); if (r) { src = url = URL.createObjectURL(await r.blob()); break; } } catch { /* storage gone */ }
       NEWV.have.splice(i, 1); saveHave(); name = '';   // the phone cleaned it up; it downloads again later
     }
-    const old = NEWV.url; NEWV.at = i; NEWV.url = url; NEWV.name = name;
-    zoo.loop = !NEWV.have.length; zoo.src = src;
-    if (old) URL.revokeObjectURL(old);
+    NEWV.at = i; NEWV.name = name;
+    if (zoo.getAttribute('src')) zoo = zooPair[zoo === zooPair[0] ? 1 : 0];
+    unload(zoo); zoo.zurl = url; zoo.loop = !NEWV.have.length; zoo.src = src;
     if (zooOn) { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
   }
   async function fetchSavers() {
@@ -498,12 +509,19 @@ const Holo = (() => {
   }
   function ensureZoo() {
     if (zoo || !wrap) return;
-    zoo = document.createElement('video'); zoo.className = 'holoZoo'; zoo.tabIndex = -1;
-    zoo.setAttribute('aria-hidden', 'true'); zoo.muted = true; zoo.loop = true; zoo.playsInline = true; zoo.preload = 'auto';
-    zoo.setAttribute('muted', ''); zoo.setAttribute('playsinline', '');
-    zoo.addEventListener('ended', () => playSaver(NEWV.at < NEWV.have.length ? NEWV.at + 1 : 0));
-    zoo.addEventListener('error', () => { if (!NEWV.name) return; NEWV.have = NEWV.have.filter((n) => n !== NEWV.name); saveHave(); playSaver(0); });
-    wrap.appendChild(zoo); playSaver(0);
+    zooBox = document.createElement('div'); zooBox.className = 'holoZoo'; zooBox.setAttribute('aria-hidden', 'true');
+    zooPair = [0, 1].map(() => {
+      const v = document.createElement('video'); v.tabIndex = -1; v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+      v.addEventListener('ended', () => { if (v === zoo) playSaver(NEWV.at < NEWV.have.length ? NEWV.at + 1 : 0); });
+      v.addEventListener('timeupdate', () => { if (v.currentTime > 0 && !v.paused) reveal(v); });
+      v.addEventListener('playing', () => { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => reveal(v)); });
+      v.addEventListener('error', () => { if (v === zoo && v.getAttribute('src')) badSaver(); });
+      zooBox.appendChild(v); return v;
+    });
+    zoo = zooPair[0];
+    const badSaver = () => { if (!NEWV.name) return; NEWV.have = NEWV.have.filter((n) => n !== NEWV.name); saveHave(); playSaver(0); };
+    wrap.appendChild(zooBox); playSaver(0);
   }
   setInterval(() => { if (zooOn) fetchSavers(); }, 60000);   // keeps looking while the screensaver runs (at most every 10 minutes once a check worked)
   function setZoo(on) {
@@ -511,13 +529,13 @@ const Holo = (() => {
     if (on) ensureZoo();
     zooOn = on; zooSince = performance.now();
     if (!zoo) return;
-    zoo.classList.toggle('on', on);
+    zooBox.classList.toggle('on', on);
     if (on) {
       if (NEWV.have.length && NEWV.at) playSaver(0);   // each time, the newest video comes first
       else { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
       fetchSavers();
     }
-    else setTimeout(() => { if (!zooOn) zoo.pause(); }, 1300);   // after the fade-out
+    else setTimeout(() => { if (!zooOn) for (const v of zooPair) { v.pause(); v.classList.remove('live'); } }, 1300);   // after the fade-out
   }
 
   function frame(t) {
@@ -681,7 +699,7 @@ const Holo = (() => {
   function setTheme(m) { mode = m === 'bismuth' ? 'bismuth' : 'brain'; if (showing) showStart = performance.now(); }
 
   return {
-    S, GLB, flash, nativeMotion, setZoo, ensureZoo, NEWV, get zooOn() { return zooOn; }, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
+    S, GLB, flash, nativeMotion, setZoo, ensureZoo, NEWV, get zooOn() { return zooOn; }, get zooVideo() { return zoo; }, init, attachAudio, attachExternal, setPreview, update, applyTransform, save, setTheme, primeVideo, requestMotion,
     get mode() { return mode; }, get videoReady() { return vidOK; },
     get faceDown() { return faceDown; }, get showing() { return showing; },
     _simulate(z) { onMotion({ accelerationIncludingGravity: { x: 0, y: 0, z } }); },
