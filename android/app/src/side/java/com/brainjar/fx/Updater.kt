@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -22,7 +21,7 @@ import java.util.concurrent.Executors
 
 /**
  * Keeps the website version of the app up to date by itself. When the app opens it asks GitHub for the newest release,
- * downloads it on Wi-Fi, checks it, and hands it to Android's installer once the app has been left. Android only accepts
+ * downloads it over whatever connection there is, checks it, and hands it to Android's installer once the app has been left. Android only accepts
  * an update signed with the same key, and from Android 12 on it doesn't ask again once the user has allowed this app to
  * install updates.
  */
@@ -42,7 +41,7 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
     @Suppress("DEPRECATION")
     private val mine: Long = act.packageManager.getPackageInfo(act.packageName, 0).longVersionCode
 
-    @Volatile private var status = "idle"     // idle, checking, downloading, wifi, ready, installing, latest, error
+    @Volatile private var status = "idle"     // idle, checking, downloading, ready, installing, latest, error
     @Volatile private var build = 0L          // the newest build found
     @Volatile private var percent = 0
     @Volatile private var ready: File? = null
@@ -68,15 +67,15 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
         .put("auto", auto).put("allowed", allowed()).put("silent", Build.VERSION.SDK_INT >= 31).put("updated", justUpdated).toString().also { justUpdated = false }
     private fun set(s: String) { status = s; emit(state()) }
 
-    fun setAuto(on: Boolean) { auto = on; prefs.edit().putBoolean("auto", on).apply(); emit(state()); if (on) work.execute { look(false) } }
+    fun setAuto(on: Boolean) { auto = on; prefs.edit().putBoolean("auto", on).apply(); emit(state()); if (on) work.execute { look() } }
     fun setSafe(s: Boolean) { safe = s }
-    fun check() { work.execute { look(true) } }
+    fun check() { work.execute { look() } }
     fun started() {
         visible = true; main.removeCallbacks(quietInstall)
         if (status == "installing") status = if (ready != null) "ready" else "idle"
         emit(state())   // the install permission may just have been given
         if (asking) { asking = false; if (allowed()) { install(); return } }
-        if (auto && System.currentTimeMillis() - checked > EVERY_MS) work.execute { look(false) }
+        if (auto && System.currentTimeMillis() - checked > EVERY_MS) work.execute { look() }
     }
     /** The app was left: install now, unless that would lose something. A few seconds' grace for quick switches. */
     fun stopped() { visible = false; main.postDelayed(quietInstall, 4000) }
@@ -85,9 +84,7 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
         work.execute { commit() }
     }
 
-    private fun wifi(): Boolean = !(act.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
-
-    private fun look(asked: Boolean) {
+    private fun look() {
         if (busy || status == "installing") return
         busy = true
         val had = ready
@@ -104,7 +101,6 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
             if (n <= mine || apk == null) { set(if (had != null) "ready" else "latest"); return }
             if (had != null && build == n) { set("ready"); return }
             build = n
-            if (!asked && !wifi()) { set(if (had != null) "ready" else "wifi"); return }
             val f = File(dir, "$n.apk")
             if (!(f.exists() && good(f, n, apk))) { download(apk.getString("browser_download_url"), f, apk.getLong("size")); if (!good(f, n, apk)) { f.delete(); throw Exception("the download is damaged") } }
             ready = f

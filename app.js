@@ -522,12 +522,12 @@ function showUpdate() {
   const b = upd.build, can = updCanAuto();
   $('updText').textContent = `This is build ${upd.mine}. ` + ({
     idle: '', checking: 'Looking for a newer one…', latest: 'It is the newest.', downloading: `Downloading build ${b}… ${upd.percent}%`,
-    wifi: `Build ${b} is out. It downloads on Wi-Fi, or tap to get it now.`, installing: `Installing build ${b}… The app closes; open it again in a few seconds.`,
+    installing: `Installing build ${b}… The app closes; open it again in a few seconds.`,
     ready: `Build ${b} is ready. ` + (can ? 'It installs after you leave the app, or tap to do it now.' : upd.allowed ? 'Tap Update now.' : 'Tap Update now, then allow Loboto-Tone to install its own updates. Android asks this once.'),
     error: 'Could not check just now. Is the phone online?',
   }[upd.status] || '');
   const busy = ['checking', 'downloading', 'installing'].includes(upd.status);
-  $('updBtn').disabled = busy; $('updBtn').textContent = upd.status === 'ready' ? 'Update now' : upd.status === 'wifi' ? 'Download now' : 'Check for updates';
+  $('updBtn').disabled = busy; $('updBtn').textContent = upd.status === 'ready' ? 'Update now' : 'Check for updates';
   $('updAuto').checked = upd.auto;
   // ask in the open only when it can't do it alone, and not while someone is playing
   $('updBarText').textContent = `Build ${b} of Loboto-Tone is ready.`;
