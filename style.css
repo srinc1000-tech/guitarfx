@@ -886,3 +886,5 @@ body[data-theme="bismuth"] .pedal.octave { --iri2: linear-gradient(180deg, #ff9d
 #anyRow { margin-top: 8px; } #anyRow:not([hidden]) { display: block; }
 
 .fsaved { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12.5px; } .fsaved b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fsaved span { flex: 1; font-size: 11px; color: var(--dim); } .fsaved.on span { color: var(--fluid); } .fsaved button.sm { width: auto; height: auto; flex: none; padding: 5px 10px; font-size: 11px; }
+
+.awakevid { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.02; pointer-events: none; z-index: 9999; }

@@ -827,7 +827,7 @@ async function goFullscreen() { // hides Chrome's bars and Android's status/navi
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 async function startAudio() {
   if (NATIVE) return startNative();
-  goFullscreen();
+  goFullscreen(); requestWakeLock();   // right in the tap: iOS refuses it later
   if (!window.isSecureContext) { toast('The microphone needs HTTPS (or localhost). Host the app over HTTPS.', 6000); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) { toast('This browser lacks the audio features this app needs. Use Chrome on Android, or Safari on iOS 14.5 or newer.', 7000); return; }
   try {
@@ -875,7 +875,7 @@ function updateAudioStatus() {
   const el = $('audioStatus'); if (!el) return;
   if (!ctx) { el.textContent = 'Audio is off. Tap Power up.'; return; }
   const tr = stream?.getAudioTracks()[0], st = tr?.getSettings?.() || {};
-  el.textContent = `Engine: ${ctx.state} · ${ctx.sampleRate} Hz · Input: ${tr ? (tr.label || 'input') + (tr.muted ? ' (muted by the system)' : '') + (tr.readyState === 'ended' ? ' (ended)' : '') : 'none'}${st.sampleRate ? ' @ ' + st.sampleRate + ' Hz' : ''} · Level: ${lastInLevel > 0.002 ? 'signal' : 'silent'}`;
+  el.textContent = `Engine: ${ctx.state} · ${ctx.sampleRate} Hz · Input: ${tr ? (tr.label || 'input') + (tr.muted ? ' (muted by the system)' : '') + (tr.readyState === 'ended' ? ' (ended)' : '') : 'none'}${st.sampleRate ? ' @ ' + st.sampleRate + ' Hz' : ''} · Level: ${lastInLevel > 0.002 ? 'signal' : 'silent'}` + (PHONE ? ` · Screen: ${awakeNow() ? 'kept on (' + awakeHow + ')' : 'may turn off'}` : '');
 }
 // if no guitar signal shows up, say so (instead of silent confusion)
 function watchSignal() {
@@ -893,9 +893,9 @@ function watchSignal() {
 const loopInUse = () => !$('lClear').disabled;   // restarting the engine would lose it
 async function toggleAudio() {
   if (!ctx) return startAudio();
-  if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').classList.remove('on'); }
+  if (ctx.state === 'running') { await ctx.suspend(); $('btnPower').classList.remove('on'); allowSleep(); }
   else if (!stream && PHONE && !NATIVE && !loopInUse()) { ctx.onstatechange = null; ctx.close(); ctx = null; node = null; return startAudio(); }   // look for the guitar again, at its own sample rate
-  else { goFullscreen(); await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
+  else { goFullscreen(); requestWakeLock(); await ctx.resume(); $('btnPower').classList.add('on'); requestWakeLock(); }
 }
 function showLatency() {
   if (!ctx) return;
@@ -918,10 +918,43 @@ async function changeDevice(id) {
     connectInput(s); store.set('gfx.device', id); toast('Input switched');
   } catch (e) { toast('Could not open that input: ' + e.message); }
 }
-async function requestWakeLock() {
-  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+// Keeps the screen on while the power is on. iPhone apps opened from the Home Screen ignore the wake lock before
+// iOS 18.4, so there a tiny silent video (awake.mp4) plays in the corner instead: iOS stays awake for a playing video that
+// has a sound track, isn't muted and doesn't use loop. Both must be started from a tap.
+let awakeVid = null, awakeHow = '', lockBusy = false;
+const OLD_HOME_APP = IOS && navigator.standalone === true && (() => { const m = /OS (\d+)[_.](\d+)/.exec(navigator.userAgent); return !m || +m[1] < 18 || (+m[1] === 18 && +m[2] < 4); })();
+const lockHeld = () => !!wakeLock && !wakeLock.released;
+function loadAwake() {   // ahead of time, so the tap can start it at once
+  if (NATIVE || !IOS || awakeVid) return;
+  awakeVid = document.createElement('video'); awakeVid.className = 'awakevid'; awakeVid.preload = 'auto';
+  fetch('awake.mp4').then((q) => q.blob()).then((b) => { awakeVid.src = URL.createObjectURL(new Blob([b], { type: 'video/mp4' })); }).catch(() => { awakeVid.src = 'awake.mp4'; });
+  awakeVid.playsInline = true; awakeVid.setAttribute('playsinline', ''); awakeVid.setAttribute('aria-hidden', 'true'); awakeVid.disableRemotePlayback = true;
+  awakeVid.addEventListener('timeupdate', () => { if (awakeVid.currentTime > 50) awakeVid.currentTime = 1; });
+  awakeVid.addEventListener('ended', () => { awakeVid.currentTime = 0; awakeVid.play().catch(() => {}); });
+  document.body.appendChild(awakeVid);
 }
+function playAwake() {
+  if (NATIVE || !IOS) return;
+  loadAwake();
+  if (awakeVid.paused) awakeVid.play().then(() => { awakeHow = 'video'; updateAudioStatus(); }).catch(() => {});
+}
+async function requestWakeLock() {
+  if (OLD_HOME_APP) { playAwake(); return; }
+  if (lockHeld() || lockBusy || document.visibilityState !== 'visible') return;
+  lockBusy = true;
+  try { wakeLock = await navigator.wakeLock.request('screen'); awakeHow = 'lock'; if (awakeVid) awakeVid.pause(); }
+  catch { playAwake(); }   // not available, or refused
+  finally { lockBusy = false; }
+}
+function allowSleep() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  if (awakeVid) awakeVid.pause();
+}
+setTimeout(loadAwake, 0);
+const awakeNow = () => (lockHeld() || (awakeVid && !awakeVid.paused));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx?.state === 'running') requestWakeLock(); });
+// a phone call, the lock button or a refusal can end it: any tap brings it back
+document.addEventListener('touchend', () => { if (!NATIVE && ctx?.state === 'running' && !awakeNow()) requestWakeLock(); }, { passive: true });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (ctx) { listDevices(); checkInput(); } });
 
 // ------------------------------------------------------------------ native app backend (Android, Oboe engine)
