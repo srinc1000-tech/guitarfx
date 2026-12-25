@@ -939,7 +939,7 @@ function showLatency() {
 // ---- singing into the phone's own mic. Off until picked in the menu, and off again next time the app opens. Unless
 // headphones are on, the voice is recorded but not played live ("hush"), because mic + speaker would howl.
 let micMode = false, micRoute = '';
-const MIC_OPTION = "<option value=\"mic\">This phone or tablet's own microphone (for singing)</option>";
+const MIC_OPTION = "<option value=\"mic\">This device's mic (for singing)</option>";
 const outRoute = () => (NATIVE && NativeAudio.outputRoute ? NativeAudio.outputRoute() : '');
 function applyMic(live) {
   $('micRow').hidden = $('micNote').hidden = !micMode;
