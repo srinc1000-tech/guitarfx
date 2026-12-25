@@ -87,6 +87,8 @@ std::mutex gRecLock;
 std::atomic<bool> gRecActive{false};
 // the external input to use (wired jack, USB audio). 0 = none: the phone's own microphone is never opened
 int gInId = 0;
+// where the sound comes out: 0 = wherever Android sends it (headphones or adapter when plugged in), else a device (the phone's speaker)
+int gOutId = 0;
 
 void workerLoop() {
   float tmp[4096];
@@ -125,7 +127,13 @@ bool openStreams() {
       ->setUsage(oboe::Usage::Game)
       ->setDataCallback(&g)
       ->setErrorCallback(&g);
+  if (gOutId > 0) ob.setDeviceId(gOutId);
   oboe::Result r = ob.openStream(g.out);
+  if (r != oboe::Result::OK && gOutId > 0) {   // the speaker may refuse the exclusive path, or be refused altogether
+    LOGE("speaker open failed: %s", oboe::convertToText(r));
+    ob.setSharingMode(oboe::SharingMode::Shared); r = ob.openStream(g.out);
+    if (r != oboe::Result::OK) { ob.setDeviceId(oboe::kUnspecified); r = ob.openStream(g.out); }
+  }
   if (r != oboe::Result::OK) { LOGE("output open failed: %s", oboe::convertToText(r)); return false; }
   const int sr = g.out->getSampleRate();
 
@@ -218,11 +226,11 @@ std::string jstr(JNIEnv* env, jstring s) {
 
 extern "C" {
 
-JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_start(JNIEnv*, jclass, jint inputId) {
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_start(JNIEnv*, jclass, jint inputId, jint outputId) {
   std::lock_guard<std::mutex> lk(gLock);
-  if (g.running && inputId == gInId) return JNI_TRUE;
-  if (g.running) closeStreams();   // the input device changed
-  gInId = inputId;
+  if (g.running && inputId == gInId && outputId == gOutId) return JNI_TRUE;
+  if (g.running) closeStreams();   // the input or output device changed
+  gInId = inputId; gOutId = outputId;
   const bool ok = openStreams();
   if (ok && !gWorkerRun) { gWorkerRun = true; gWorker = std::thread(workerLoop); }
   return ok ? JNI_TRUE : JNI_FALSE;
@@ -231,6 +239,12 @@ JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_start(JNIEnv*, jcla
 JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_hasInput(JNIEnv*, jclass) {
   std::lock_guard<std::mutex> lk(gLock);
   return g.running && g.in ? JNI_TRUE : JNI_FALSE;
+}
+
+// the device the sound really goes to right now (0 = not running)
+JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_outputId(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return g.running && g.out ? g.out->getDeviceId() : 0;
 }
 
 JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_stop(JNIEnv*, jclass) {

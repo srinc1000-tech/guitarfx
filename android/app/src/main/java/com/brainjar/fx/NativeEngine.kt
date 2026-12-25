@@ -5,7 +5,8 @@ object NativeEngine {
     init { System.loadLibrary("brainjar") }
 
     /** inputId: id of an external input device (wired jack / USB audio), 0 = none (never the phone's mic) */
-    @JvmStatic external fun start(inputId: Int): Boolean
+    @JvmStatic external fun start(inputId: Int, outputId: Int): Boolean
+    @JvmStatic external fun outputId(): Int
     @JvmStatic external fun hasInput(): Boolean
     @JvmStatic external fun stop()
     @JvmStatic external fun restartIfNeeded(): Boolean

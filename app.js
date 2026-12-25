@@ -1297,6 +1297,13 @@ function init() {
   $('hCap').addEventListener('input', (e) => { hs[theme === 'bismuth' ? 'caption2' : 'caption'] = e.target.value; Holo.save(); });
   if (window.NativeAudio && NativeAudio.setMaxBrightness) {
     $('maxBrightRow').hidden = false;
+    if (NativeAudio.setSpeaker) {
+      $('outRow').hidden = false; $('selOut').value = NativeAudio.speaker() ? '1' : '0';
+      const info = () => { const r = NativeAudio.outputRoute(), w = $('selOut').value === '1';
+        $('outInfo').textContent = r === '' ? '' : r === 'speaker' ? 'Playing through the speaker now.' : w ? "This phone wouldn't switch to its speaker with this adapter plugged in." : 'Playing through the headphones or adapter now.'; };
+      $('selOut').addEventListener('change', (e) => { NativeAudio.setSpeaker(e.target.value === '1'); setTimeout(info, 700); });
+      $('btnMenu').addEventListener('click', () => setTimeout(info, 200));
+    }
     $('maxBright').checked = store.get('gfx.maxBright', true);
     $('maxBright').addEventListener('change', (e) => { store.set('gfx.maxBright', e.target.checked); NativeAudio.setMaxBrightness(e.target.checked); });
     NativeAudio.setMaxBrightness($('maxBright').checked);

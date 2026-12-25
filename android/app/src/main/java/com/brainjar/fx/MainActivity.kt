@@ -96,6 +96,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         maxBright = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("maxBright", true)
+        toSpeaker = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("speaker", false)
         applyBrightness()
         sensors = getSystemService(SENSOR_SERVICE) as? SensorManager
         accel = sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -177,12 +178,16 @@ class MainActivity : Activity() {
         }
         return d?.id ?: 0
     }
+    /** "Phone speaker" in Settings: the sound stays on the built-in speaker even with the guitar adapter plugged in. */
+    @Volatile private var toSpeaker = false
+    private fun outputId(): Int = if (!toSpeaker) 0 else (getSystemService(AUDIO_SERVICE) as AudioManager)
+        .getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.id ?: 0
     private var lastInputId = -1
     private fun inputChanged() {
         val id = externalInputId()
         if (id == lastInputId) return
         lastInputId = id
-        if (wantAudio) NativeEngine.start(id)
+        if (wantAudio) NativeEngine.start(id, outputId())
         web.post { web.evaluateJavascript("window.onInputDevice && window.onInputDevice(${id > 0})", null) }
     }
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -195,7 +200,7 @@ class MainActivity : Activity() {
     // stop audio when the app leaves the screen, resume when it comes back
     override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
     override fun onStart() {
-        super.onStart(); if (wantAudio) NativeEngine.start(externalInputId())
+        super.onStart(); if (wantAudio) NativeEngine.start(externalInputId(), outputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
         if (::foot.isInitialized) foot.resume()
         if (::updater.isInitialized) updater.started()
@@ -265,9 +270,22 @@ class MainActivity : Activity() {
                 runOnUiThread { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
                 return "permission"
             }
-            val ok = NativeEngine.start(externalInputId())
+            val ok = NativeEngine.start(externalInputId(), outputId())
             wantAudio = ok
             return if (ok) "ok" else "error"
+        }
+        @JavascriptInterface fun setSpeaker(on: Boolean) {
+            if (on == toSpeaker) return
+            toSpeaker = on
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("speaker", on).apply()
+            if (wantAudio) NativeEngine.start(externalInputId(), outputId())
+        }
+        @JavascriptInterface fun speaker() = toSpeaker
+        /** where the sound really goes: "speaker", "other" or "" when off */
+        @JavascriptInterface fun outputRoute(): String {
+            val id = NativeEngine.outputId(); if (id == 0) return ""
+            val d = (getSystemService(AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id } ?: return ""
+            return if (d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) "speaker" else "other"
         }
         @JavascriptInterface fun stop() { wantAudio = false; NativeEngine.stop() }
         @JavascriptInterface fun setParam(key: String, value: Double) = NativeEngine.setParam(key, value)
