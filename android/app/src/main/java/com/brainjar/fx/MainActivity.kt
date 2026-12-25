@@ -157,7 +157,9 @@ class MainActivity : Activity() {
         if (hasFocus) hideSystemBars()
     }
 
-    // ---- audio input: only external devices (the 3.5 mm jack, USB audio). The phone's own mics are never used.
+    // ---- audio input: external devices (the 3.5 mm jack, USB audio). The phone's own mic only while the user has picked it
+    // in the menu; that choice is forgotten when the app closes, so it never comes on by itself.
+    @Volatile private var useMic = false
     private val externalTypes = setOf(
         AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY,
@@ -165,6 +167,10 @@ class MainActivity : Activity() {
     @Volatile private var inputInfo = JSONObject()
     private fun externalInputId(): Int {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (useMic) {
+            val mic = am.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+            if (mic != null) { inputInfo = JSONObject().put("name", "").put("kind", "this device's own microphone").put("mic", true); return mic.id }
+        }
         val ins = am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type in externalTypes }
         val d = ins.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } ?: ins.firstOrNull()
         inputInfo = if (d == null) JSONObject() else JSONObject().apply {
@@ -273,6 +279,12 @@ class MainActivity : Activity() {
             val ok = NativeEngine.start(externalInputId(), outputId())
             wantAudio = ok
             return if (ok) "ok" else "error"
+        }
+        /** the phone's own microphone instead of the guitar input; false if there is none */
+        @JavascriptInterface fun setMic(on: Boolean): Boolean {
+            useMic = on
+            if (wantAudio) { val id = externalInputId(); lastInputId = id; NativeEngine.start(id, outputId()); return NativeEngine.hasInput() }
+            return true
         }
         @JavascriptInterface fun setSpeaker(on: Boolean) {
             if (on == toSpeaker) return

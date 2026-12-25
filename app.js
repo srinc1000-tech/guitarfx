@@ -13,7 +13,7 @@ function toast(msg, ms = 2600) {
 }
 
 // ------------------------------------------------------------------ state
-const NON_TONE = ['monitor', 'bpm', 'beatsPerBar', 'metroOn', 'metroVol', 'loopSync', 'loopLevel',
+const NON_TONE = ['monitor', 'hush', 'bpm', 'beatsPerBar', 'metroOn', 'metroVol', 'loopSync', 'loopLevel',
   'stVol0', 'stVol1', 'stVol2', 'stVol3', 'stVol4', 'stVol5', 'stVol6', 'stVol7', 'stMute', 'stSolo', 'stArm', 'stLoop', 'stLat', 'songBars',
   'drOn', 'drVol', 'swing', 'swingMode', 'drAud'];
 const TONE_KEYS = Object.keys(DEFAULTS).filter((k) => !NON_TONE.includes(k));
@@ -798,8 +798,8 @@ async function getInput(deviceId) {
 // ---- the phone's own microphone is never used (it would feed back through the speaker): only a plugged-in input is.
 const PHONE = /iP(hone|ad|od)|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let anyInput = false;   // Settings: "use it anyway", for an adapter the browser reports under the wrong name; until the app closes
-function guitarInput(label) {
-  if (!PHONE || anyInput) return true;
+function guitarInput(label) { return !PHONE || anyInput || micMode || micGuitar(label); }
+function micGuitar(label) {   // plugged in, not one of the phone's own microphones
   if (/airpods|bluetooth/i.test(label)) return false;
   return /Android/.test(navigator.userAgent) ? /wired|usb|external|headphone|headset(?! earpiece)/i.test(label) : !!label && !/iPhone|iPad|iPod|built-?in/i.test(label);
 }
@@ -830,7 +830,7 @@ async function checkInput() {   // plugged in or pulled out while running
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.label);
     if (stream) {
       const t = stream.getAudioTracks()[0], id = t.getSettings?.().deviceId;
-      goneCount = !anyInput && devs.length && id && !devs.some((d) => d.deviceId === id) ? goneCount + 1 : 0;
+      goneCount = !anyInput && !micMode && devs.length && id && !devs.some((d) => d.deviceId === id) ? goneCount + 1 : 0;
       if (t.readyState === 'ended' || !guitarInput(t.label) || goneCount > 1) { goneCount = 0; dropInput("Guitar input unplugged — the phone's microphone stays off"); }
     } else if (devs.some((d) => guitarInput(d.label))) {
       const s = await openGuitar(store.get('gfx.device', ''));
@@ -920,7 +920,7 @@ function watchSignal() {
     if (seen || !ctx || !stream) { clearInterval(iv); return; }
     if (performance.now() - t0 > 6000) {
       clearInterval(iv);
-      toast(IOS ? 'No guitar signal yet. Check the IN meter while you strum, and see Settings › Audio input for what the phone is using.' : 'No guitar signal yet. Check the cable and the IN meter.', 7000);
+      toast(IOS ? 'No guitar signal yet. Check the IN meter while you strum, and see Settings › Audio input and output for what the phone is using.' : 'No guitar signal yet. Check the cable and the IN meter.', 7000);
     }
   }, 500);
 }
@@ -936,17 +936,57 @@ function showLatency() {
   const ms = Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000);
   $('latency').textContent = ms ? ms + ' ms' : 'n/a';
 }
+// ---- singing into the phone's own mic. Off until picked in the menu, and off again next time the app opens. Unless
+// headphones are on, the voice is recorded but not played live ("hush"), because mic + speaker would howl.
+let micMode = false, micRoute = '';
+const MIC_OPTION = "<option value=\"mic\">This phone or tablet's own microphone (for singing)</option>";
+const outRoute = () => (NATIVE && NativeAudio.outputRoute ? NativeAudio.outputRoute() : '');
+function applyMic(live) {
+  $('micRow').hidden = $('micNote').hidden = !micMode;
+  $('micLive').checked = !!live;
+  setParam('hush', micMode && !live ? 1 : 0);
+}
+async function pickMic(on) {
+  if (on === micMode) return;
+  if (on && !ctx) { toast('Power up first, then pick the microphone'); listDevices(); return; }
+  if (on) { micRoute = outRoute(); setParam('hush', 1); await new Promise((q) => setTimeout(q, 150)); }   // quiet before the mic opens
+  try {
+    if (NATIVE) { if (!NativeAudio.setMic(on) && on) throw new Error('this device has no microphone the app can use'); micMode = on; }
+    else if (on) {
+      micMode = true;
+      let s = await getInput();   // labels need an open input first
+      const own = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && /iPhone|iPad|iPod|built-?in|speakerphone/i.test(d.label));
+      if (own && s.getAudioTracks()[0].getSettings().deviceId !== own.deviceId) { stopStream(s); s = await getInput(own.deviceId); }
+      connectInput(s);
+    } else { micMode = false; dropInput(); const s = await openGuitar(store.get('gfx.device', '')); if (s) connectInput(s); }
+    applyMic(on && micRoute === 'other');
+    toast(!on ? "Phone's microphone is off" : params.hush ? "Microphone on. You won't hear yourself live, so it can't howl, but it records" : 'Microphone on. Keep the headphones on', 4500);
+  } catch (e) { if (NATIVE) NativeAudio.setMic(false); micMode = false; applyMic(false); toast('Could not open the microphone: ' + e.message, 4000); }
+  listDevices(); updateAudioStatus();
+}
+setInterval(() => {   // headphones pulled out while singing: stop the live sound before it howls
+  if (!NATIVE || !micMode) return;
+  const r = outRoute(); if (r === 'speaker' && micRoute === 'other' && !params.hush) { applyMic(false); toast('Headphones out: live voice is off so it can\'t howl', 3500); }
+  if (r) micRoute = r;
+}, 300);
 async function listDevices() {
-  if (NATIVE) { $('selDevice').innerHTML = '<option>Headphone jack or USB audio (never the phone\'s own mic)</option>'; return; }
+  if (NATIVE) { $('selDevice').innerHTML = '<option value="">Guitar: headphone jack or USB audio</option>' + (NativeAudio.setMic ? MIC_OPTION : ''); $('selDevice').value = micMode ? 'mic' : ''; return; }
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && guitarInput(d.label));
   const sel = $('selDevice'); sel.innerHTML = '';
   const current = stream?.getAudioTracks()[0]?.getSettings().deviceId;
   devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `Input ${i + 1}`; sel.appendChild(o); });
   if (!devs.length) sel.innerHTML = '<option value="">None plugged in (the phone\'s mic stays off)</option>';
-  if (current) sel.value = current;
+  if (PHONE) sel.insertAdjacentHTML('beforeend', MIC_OPTION);
+  if (micMode) {   // always leave a way back
+    sel.querySelectorAll('option').forEach((o) => { if (o.value !== 'mic' && (!o.value || o.value === current || !micGuitar(o.textContent))) o.remove(); });
+    sel.insertAdjacentHTML('afterbegin', '<option value="">Guitar input (microphone off)</option>'); sel.value = 'mic';
+  }
+  else if (current) sel.value = current;
 }
 async function changeDevice(id) {
-  if (!id) return;
+  if (id === 'mic') return pickMic(true);
+  if (micMode) { if (id && !NATIVE) store.set('gfx.device', id); return pickMic(false); }
+  if (!id || NATIVE) return;
   try {
     const s = await getInput(id);
     connectInput(s); store.set('gfx.device', id); toast('Input switched');
@@ -1032,8 +1072,8 @@ function pollNative() {
     ii.hidden = false;
     const rates = (inp.rates || []).filter(Boolean);
     ii.innerHTML = m.extIn
-      ? `Input: <b>${esc(inp.name || 'external input')}</b> · ${esc(inp.kind || '')}${rates.length ? ` · ${rates.map((r) => r / 1000 + 'k').join('/')}` : ''}`
-      : 'Input: <b>nothing plugged in</b> · the phone\'s microphone is never used';
+      ? `Input: <b>${esc(inp.name || (inp.mic ? 'microphone' : 'external input'))}</b> · ${esc(inp.kind || '')}${rates.length ? ` · ${rates.map((r) => r / 1000 + 'k').join('/')}` : ''}`
+      : 'Input: <b>nothing plugged in</b> · the phone\'s microphone is off';
   }
   onEngineMessage({ data: { type: 'meter', ...m } });
 }
@@ -1255,6 +1295,8 @@ function init() {
   $('tMute').addEventListener('change', () => send({ type: 'params', params: { monitor: $('tMute').checked ? false : monitorBefore } }));
   $('selDevice').addEventListener('change', (e) => changeDevice(e.target.value));
   $('anyRow').hidden = NATIVE || !PHONE;
+  $('micLive').addEventListener('change', (e) => applyMic(e.target.checked));
+  setParam('hush', 0); if (NATIVE) listDevices();
   $('chkAny').addEventListener('change', async (e) => {
     anyInput = e.target.checked;
     if (!ctx) return;
@@ -1301,7 +1343,7 @@ function init() {
       $('outRow').hidden = false; $('selOut').value = NativeAudio.speaker() ? '1' : '0';
       const info = () => { const r = NativeAudio.outputRoute(), w = $('selOut').value === '1';
         $('outInfo').textContent = r === '' ? '' : r === 'speaker' ? 'Playing through the speaker now.' : w ? "This phone wouldn't switch to its speaker with this adapter plugged in." : 'Playing through the headphones or adapter now.'; };
-      $('selOut').addEventListener('change', (e) => { NativeAudio.setSpeaker(e.target.value === '1'); setTimeout(info, 700); });
+      $('selOut').addEventListener('change', (e) => { if (e.target.value === '1' && micMode) applyMic(false); NativeAudio.setSpeaker(e.target.value === '1'); setTimeout(info, 700); });
       $('btnMenu').addEventListener('click', () => setTimeout(info, 200));
     }
     $('maxBright').checked = store.get('gfx.maxBright', true);

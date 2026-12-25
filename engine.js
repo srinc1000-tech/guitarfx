@@ -225,6 +225,7 @@ const DEFAULTS = {
   reverbOn: true, reverbSize: 0.5, reverbDamp: 0.5, reverbMix: 0.18,
   master: 0,               // dB  -24..+6
   monitor: true,           // hear live guitar
+  hush: 0,                 // 1 = the live input is recorded but not heard (phone's own mic next to its speaker)
   bpm: 100, beatsPerBar: 4, metroOn: false, metroVol: 0.5, loopSync: true, loopLevel: 1,
   // studio (multitrack + drums)
   stVol0: 0.8, stVol1: 0.8, stVol2: 0.8, stVol3: 0.8, stVol4: 0.8, stVol5: 0.8, stVol6: 0.8, stVol7: 0.8,
@@ -873,7 +874,7 @@ class GuitarEngineCore {
 
     // studio
     this.st = new Studio(fs);
-    this.kb = new Sampler(fs); this.sKb = 0.8;
+    this.kb = new Sampler(fs); this.sKb = 0.8; this.sHush = 0;
 
     // recorder
     this.recOn = false; this.recChunk = new Float32Array(4096); this.recFill = 0;
@@ -1245,6 +1246,10 @@ class GuitarEngineCore {
           this.post({ type: 'recChunk', data: full }, [full.buffer]);
         }
       }
+
+      // --- singing into the phone's own mic: recorded above, but kept out of the speaker so it can't howl
+      this.sHush += (p.hush - this.sHush) * sm;
+      y -= live * this.sHush;
 
       // --- metronome (locked to the loop when synced)
       const jam = this.st.jamming();

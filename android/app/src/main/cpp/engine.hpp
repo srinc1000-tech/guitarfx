@@ -224,7 +224,7 @@ struct Reverb {
   X(chorusOn, 0) X(chorusRate, 0.8) X(chorusDepth, 0.5) X(chorusMix, 0.5) \
   X(delayOn, 0) X(delayTime, 380) X(delaySync, 0) X(delayFeedback, 0.35) X(delayTone, 0.5) X(delayMix, 0.3) \
   X(reverbOn, 1) X(reverbSize, 0.5) X(reverbDamp, 0.5) X(reverbMix, 0.18) \
-  X(master, 0) X(monitor, 1) \
+  X(master, 0) X(monitor, 1) X(hush, 0) \
   X(bpm, 100) X(beatsPerBar, 4) X(metroOn, 0) X(metroVol, 0.5) X(loopSync, 1) X(loopLevel, 1) \
   X(stVol0, 0.8) X(stVol1, 0.8) X(stVol2, 0.8) X(stVol3, 0.8) X(stVol4, 0.8) X(stVol5, 0.8) X(stVol6, 0.8) X(stVol7, 0.8) \
   X(stMute, 0) X(stSolo, 0) X(stArm, 0) X(stLoop, 0) X(stLat, 0) X(songBars, 16) \
@@ -543,6 +543,10 @@ class Engine {
       const double bl = lvlBassLp.process(y), hh = lvlHighHp.process(y);
       lvlBass += (bl * bl - lvlBass) * lvlCoef; lvlHigh += (hh * hh - lvlHigh) * lvlCoef;
 
+      // singing into the phone's own mic: recorded above, but kept out of the speaker so it can't howl
+      sHush += (p[P_hush] - sHush) * sm;
+      y -= live * sHush;
+
       // metronome
       const bool jam = this->st.jamming();
       if (p[P_metroOn] != 0 || jam || (stOn && stPos < 0)) {
@@ -616,7 +620,7 @@ class Engine {
   enum { SLOT_FREE = 0, SLOT_USED = 1, SLOT_DIRTY = 2, SLOT_ZEROING = 3 };
   std::array<std::atomic<int>, MAX_LAYERS> slotState{};
 
-  double sKb = 0.8;
+  double sKb = 0.8, sHush = 0;
   double sIn = 1, sPre = 1, sAmpVol = 1, sMaster = 1, sLoopLvl = 1, smooth = 0;
   double W[13] = {1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0};
   Biquad ocLp; bool ocWas = false; double sOcS = 0, sOcU = 0, sOcD = 1; double wCoef = 0;

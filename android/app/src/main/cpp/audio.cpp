@@ -85,7 +85,7 @@ std::atomic<bool> gWorkerRun{false};
 std::vector<float> gRecording;  // filled by the worker thread
 std::mutex gRecLock;
 std::atomic<bool> gRecActive{false};
-// the external input to use (wired jack, USB audio). 0 = none: the phone's own microphone is never opened
+// the external input to use (wired jack, USB audio). 0 = none. The phone's own microphone is only opened when the user picks it
 int gInId = 0;
 // where the sound comes out: 0 = wherever Android sends it (headphones or adapter when plugged in), else a device (the phone's speaker)
 int gOutId = 0;

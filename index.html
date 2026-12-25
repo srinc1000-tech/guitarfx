@@ -155,9 +155,11 @@
   </section>
   <section>
     <h3>Audio input and output</h3>
-    <label class="dim small" for="selDevice">Guitar input</label>
+    <label class="dim small" for="selDevice">Input</label>
     <select id="selDevice"></select>
     <label id="anyRow" class="dim small" hidden><input type="checkbox" id="chkAny"> My guitar is plugged in but not found: use whatever input the phone gives (headphones only, this can be the phone's own mic)</label>
+    <label id="micRow" class="chk" hidden><input type="checkbox" id="micLive"> Hear yourself live. Best with headphones: through the speaker it can howl, so keep the volume low</label>
+    <p class="dim small" id="micNote" hidden>With this off, your voice still goes into the looper, Studio and takes. You just don't hear it while you sing.</p>
     <p class="dim" id="inputInfo" hidden></p>
     <div id="outRow" hidden><label class="dim small" for="selOut">Sound comes out of</label>
     <select id="selOut"><option value="0">Automatic (headphones or adapter when plugged in)</option><option value="1">This phone or tablet's speaker</option></select>
