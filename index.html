@@ -113,6 +113,12 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" aria-hidden="true">
   <div class="dhead"><h2>Lab settings</h2><button id="drawerClose" class="tb icon" aria-label="Close">✕</button></div>
+  <section id="updSec" hidden>
+    <h3>App updates</h3>
+    <p class="dim" id="updText"></p>
+    <div class="row"><button id="updBtn">Check for updates</button></div>
+    <label class="chk"><input type="checkbox" id="updAuto"> Update by itself: downloads over Wi-Fi or mobile data (about 35 MB each), installs after you leave the app (never while a loop or unsaved song would be lost)</label>
+  </section>
   <section class="prosec">
     <h3>Loboto-Tone Pro</h3>
     <p class="dim small" id="proStatus"></p>
@@ -189,12 +195,6 @@
     <h3>Takes</h3>
     <p class="dim" id="noTakes">Tap the red record button to capture what you hear (guitar + loop, no click).</p>
     <ul id="takes"></ul>
-  </section>
-  <section id="updSec" hidden>
-    <h3>App updates</h3>
-    <p class="dim" id="updText"></p>
-    <div class="row"><button id="updBtn">Check for updates</button></div>
-    <label class="chk"><input type="checkbox" id="updAuto"> Update by itself: downloads over Wi-Fi or mobile data (about 35 MB each), installs after you leave the app (never while a loop or unsaved song would be lost)</label>
   </section>
   <section>
     <h3>About</h3>
