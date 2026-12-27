@@ -1,16 +1,16 @@
-// Loboto-Graph: the hologram videos, full screen, one after another.
+// Loboto-Gram: the hologram videos, full screen, one after another.
 // The videos are the ones in ../screensaver/list.json (the same list Loboto-Tone's screensaver uses), newest first.
 // New ones are looked for while it plays, kept on the device, and the built-in video covers the first minutes and offline starts.
 'use strict';
 (() => {
   const $ = (id) => document.getElementById(id);
-  const NATIVE = window.GraphApp || null;
+  const NATIVE = window.GramApp || null;
   const BASE = NATIVE ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : '../screensaver/';
   const BUILTIN = NATIVE ? 'screensaver.mp4' : '../screensaver.mp4';
   const MAX = 200e6;      // most it keeps on the device
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private */ } } };
   const box = () => caches.open('gfx-savers');   // on the website this is shared with Loboto-Tone, so nothing downloads twice
-  const S = { flip: store.get('graph.flip', null), one: false };
+  const S = { flip: store.get('gram.flip', null), one: false };
   let have = store.get('gfx.savers', []); if (!Array.isArray(have)) have = [];
   have = have.filter((n) => typeof n === 'string');
   let name = null, upNext = null, paused = false, busy = false, checked = -1e9, getting = 0, turn = 0;
@@ -125,10 +125,10 @@
   $('prev').addEventListener('click', () => { step(-1); });
   $('next').addEventListener('click', () => { step(1); });
   $('play').addEventListener('click', () => { paused = !paused; if (paused) cur.pause(); else start(); paint(); });
-  $('flip').addEventListener('click', () => { S.flip = !S.flip; store.set('graph.flip', S.flip); paint(); });
+  $('flip').addEventListener('click', () => { S.flip = !S.flip; store.set('gram.flip', S.flip); paint(); });
   $('one').addEventListener('click', () => { S.one = !S.one; cur.loop = S.one; paint(); });
   for (const b of $('ask').querySelectorAll('button')) b.addEventListener('click', () => {
-    S.flip = b.dataset.flip === '1'; store.set('graph.flip', S.flip); $('ask').hidden = true; paint(); awake(); full(); start();
+    S.flip = b.dataset.flip === '1'; store.set('gram.flip', S.flip); $('ask').hidden = true; paint(); awake(); full(); start();
   });
 
   // ---- music: whatever music app the person has plays behind the videos, which are silent
@@ -202,6 +202,6 @@
 
   $('ask').hidden = S.flip !== null;
   document.body.classList.add('idle');
-  window.Graph = { get have() { return have; }, get name() { return name; }, get cur() { return cur; }, get upNext() { return upNext; }, get getting() { return getting; }, step, look, music, recheck() { checked = -1e9; return look(); } };
+  window.Gram = { get have() { return have; }, get name() { return name; }, get cur() { return cur; }, get upNext() { return upNext; }, get getting() { return getting; }, step, look, music, recheck() { checked = -1e9; return look(); } };
   show(have[0] || '').then(look);
 })();

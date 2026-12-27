@@ -1,4 +1,4 @@
-package com.lobotone.graph
+package com.lobotone.gram
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -22,7 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 
-/** Full screen, screen on, and the player page (graph/index.html, bundled in the app). */
+/** Full screen, screen on, and the player page (gram/index.html, bundled in the app). */
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var updater: Updater
@@ -63,7 +63,7 @@ class MainActivity : Activity() {
             override fun getDefaultVideoPoster(): Bitmap = none
         }
         updater = Updater(this) { o -> web.post { web.evaluateJavascript("window.onUpdate && window.onUpdate($o)", null) } }
-        web.addJavascriptInterface(Bridge(), "GraphApp")
+        web.addJavascriptInterface(Bridge(), "GramApp")
         setContentView(web)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
         if (savedInstanceState == null && prefs.getBoolean("musicAuto", false)) Handler(Looper.getMainLooper()).postDelayed({ if (!music.playing()) music.key("play") }, 1500)

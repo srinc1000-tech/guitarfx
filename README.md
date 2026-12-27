@@ -63,6 +63,6 @@ Typical result on a mid-range phone is around 15–35 ms round trip with wired h
 
 **Play Store:** the native app is the one to publish. A common split is free core effects + looper, with paid Pro unlocking more amp models, IR cabinet loading, unlimited presets and longer loops. Keep ads off the playing screen, since ad SDK work can cause audio dropouts.
 
-## Loboto-Graph
+## Loboto-Gram
 
-`graph/` is a separate app that only plays the hologram videos from `screensaver/list.json`, full screen. The website version is `graph/index.html`; the Android app in `graph/android` bundles the same page. `.github/workflows/graph.yml` builds it and publishes it under the release tag `graph`.
+`gram/` is a separate app that only plays the hologram videos from `screensaver/list.json`, full screen. The website version is `gram/index.html`; the Android app in `gram/android` bundles the same page. `.github/workflows/gram.yml` builds it and publishes it under the release tag `gram`.

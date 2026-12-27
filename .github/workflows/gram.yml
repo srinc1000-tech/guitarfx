@@ -1,0 +1,44 @@
+name: Build Loboto-Gram
+
+# The hologram video app. Its release always has the tag "gram" and is never the repo's "latest" one, which is Loboto-Tone's.
+on:
+  push:
+    branches: [main]
+    paths: ['gram/**', '.github/workflows/gram.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.13' }
+
+      - name: Bundle the player page into the app
+        run: gram/bundle.sh
+
+      - name: Build
+        working-directory: gram/android
+        run: gradle assembleRelease --no-daemon --stacktrace -PbuildNumber=${{ github.run_number }}
+
+      - name: Name the APK
+        run: cp gram/android/app/build/outputs/apk/release/app-release.apk LobotoGram.apk && ls -l LobotoGram.apk
+
+      - uses: actions/upload-artifact@v4
+        with: { name: LobotoGram.apk, path: LobotoGram.apk }
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |   # the file first, then the build number, because installed apps look at the number
+          gh release view gram >/dev/null 2>&1 || gh release create gram --latest=false --title 'Loboto-Gram build 0' --notes 'Hologram videos, playing in a loop. Install on the phone: https://srinc1000-tech.github.io/guitarfx/gram/app.html'
+          gh release upload gram LobotoGram.apk --clobber
+          gh release edit gram --latest=false --title 'Loboto-Gram build ${{ github.run_number }}'
+        env:
+          GH_TOKEN: ${{ github.token }}

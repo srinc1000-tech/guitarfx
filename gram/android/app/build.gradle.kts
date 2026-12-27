@@ -6,10 +6,10 @@ plugins {
 val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
 
 android {
-    namespace = "com.lobotone.graph"
+    namespace = "com.lobotone.gram"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.lobotone.graph"
+        applicationId = "com.lobotone.gram"
         minSdk = 29
         targetSdk = 36
         versionCode = buildNumber

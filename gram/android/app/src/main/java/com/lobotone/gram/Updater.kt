@@ -1,4 +1,4 @@
-package com.lobotone.graph
+package com.lobotone.gram
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -20,15 +20,15 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * Keeps the website version of the app up to date by itself. When the app opens it asks GitHub for the "graph" release,
+ * Keeps the website version of the app up to date by itself. When the app opens it asks GitHub for the "gram" release,
  * downloads it over whatever connection there is, checks it, and hands it to Android's installer once the app has been left. Android only accepts
  * an update signed with the same key, and from Android 12 on it doesn't ask again once the user has allowed this app to
  * install updates.
  */
 class Updater(private val act: Activity, private val emit: (String) -> Unit) {
     companion object {
-        private const val TAG = "LobotoGraph"
-        private const val LATEST = "https://api.github.com/repos/srinc1000-tech/guitarfx/releases/tags/graph"
+        private const val TAG = "LobotoGram"
+        private const val LATEST = "https://api.github.com/repos/srinc1000-tech/guitarfx/releases/tags/gram"
         private const val FILES = "https://github.com/srinc1000-tech/guitarfx/releases/download/"
         private const val EVERY_MS = 15 * 60 * 1000L
         @Volatile var current: Updater? = null
@@ -94,12 +94,12 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
             if (had == null) set("checking")
             val c = URL(LATEST).openConnection() as HttpURLConnection
             c.connectTimeout = 15000; c.readTimeout = 15000
-            c.setRequestProperty("Accept", "application/vnd.github+json"); c.setRequestProperty("User-Agent", "Loboto-Graph")
+            c.setRequestProperty("Accept", "application/vnd.github+json"); c.setRequestProperty("User-Agent", "Loboto-Gram")
             val r = try { if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}"); JSONObject(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
             checked = System.currentTimeMillis()
             val n = r.getString("name").substringAfterLast(' ').toLongOrNull() ?: 0
             val list = r.getJSONArray("assets")
-            val apk = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("name") == "LobotoGraph.apk" }
+            val apk = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("name") == "LobotoGram.apk" }
             if (n <= mine || apk == null) { set(if (had != null) "ready" else "latest"); return }
             if (had != null && build == n) { set("ready"); return }
             build = n
@@ -119,7 +119,7 @@ class Updater(private val act: Activity, private val emit: (String) -> Unit) {
         percent = 0; set("downloading")
         val part = File(dir, f.name + ".part")
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "Loboto-Graph")
+        c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "Loboto-Gram")
         try {
             if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}")
             c.inputStream.use { i -> part.outputStream().use { o ->

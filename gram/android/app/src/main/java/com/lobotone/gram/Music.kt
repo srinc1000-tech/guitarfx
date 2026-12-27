@@ -1,4 +1,4 @@
-package com.lobotone.graph
+package com.lobotone.gram
 
 import android.app.Activity
 import android.content.Intent
@@ -34,7 +34,7 @@ class Music(private val act: Activity) {
             try {
                 val a = pm.getApplicationInfo(id, 0)
                 out.put(JSONObject().put("id", id).put("name", pm.getApplicationLabel(a).toString()).put("icon", png(pm.getApplicationIcon(a))))
-            } catch (e: Exception) { Log.w("LobotoGraph", "music: $id", e) }
+            } catch (e: Exception) { Log.w("LobotoGram", "music: $id", e) }
             if (out.length() == 10) break
         }
         return out.toString()
@@ -44,7 +44,7 @@ class Music(private val act: Activity) {
         return "data:image/png;base64," + Base64.encodeToString(ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), Base64.NO_WRAP)
     }
     fun open(id: String) {
-        try { act.packageManager.getLaunchIntentForPackage(id)?.let { act.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } catch (e: Exception) { Log.w("LobotoGraph", "music: open $id", e) }
+        try { act.packageManager.getLaunchIntentForPackage(id)?.let { act.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } catch (e: Exception) { Log.w("LobotoGram", "music: open $id", e) }
     }
     fun playing() = audio.isMusicActive
     fun key(k: String) {

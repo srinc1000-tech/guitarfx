@@ -18,7 +18,7 @@
         <package android:name="com.soundcloud.android" />
     </queries>
     <application
-        android:label="Loboto-Graph"
+        android:label="Loboto-Gram"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
