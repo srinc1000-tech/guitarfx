@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loboto-Graph</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="description" content="Hologram videos, playing in a loop">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Loboto-Graph">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="graph.css">
+</head>
+<body>
+<div id="stage" aria-hidden="true"></div>
+<div id="tap" role="button" tabindex="0" aria-label="Show the controls"></div>
+
+<div id="bar" hidden>
+  <div class="row">
+    <button id="prev" aria-label="Previous video"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
+    <button id="play" class="big" aria-label="Pause"><svg viewBox="0 0 24 24"><path id="playIcon" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+    <button id="next" aria-label="Next video"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z"/></svg></button>
+  </div>
+  <div class="row chips">
+    <button id="flip" aria-pressed="false">Flip for hologram box</button>
+    <button id="one" aria-pressed="false">Repeat this one</button>
+    <button id="bright" aria-pressed="true" hidden>Full brightness</button>
+    <button id="upd" class="go" hidden>Update the app</button>
+  </div>
+  <p id="info" role="status"></p>
+</div>
+
+<div id="ask" hidden>
+  <img src="icon-192.png" alt="" width="84" height="84">
+  <h1>LOBOTO-<span>GRAPH</span></h1>
+  <p>How are you watching?</p>
+  <div class="row"><button data-flip="1">In a hologram box</button><button data-flip="0">Straight on the screen</button></div>
+  <p class="small">Tap the screen any time to change this or skip a video.</p>
+</div>
+<script src="graph.js"></script>
+</body>
+</html>
