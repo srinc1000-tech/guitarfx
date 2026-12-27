@@ -11,3 +11,11 @@ To add one:
 5. After a minute or two, check https://srinc1000-tech.github.io/guitarfx/screensaver/list.json
 
 To remove one, delete its file and its entry in `list.json`. Each phone keeps up to 200 MB, newest first.
+
+## Daily videos from Grok
+
+Grok Bot puts one video a day in `inbox/` of the public repo `loboto-videos`. The workflow `daily-video.yml` runs twice a day: `daily.py` checks the next new video (shape, length, black background, nothing cut off at the top or bottom, no missing colours), then adds it with `add.sh` as `daily-<name>-<id>.mp4`. Results and reasons for rejection go in `daily-log.json`.
+
+When the list passes 195 MB, the oldest `daily-` videos are removed. Videos added by hand always stay.
+
+To stop it, disable the "Daily screensaver video" workflow on the repo's Actions tab.

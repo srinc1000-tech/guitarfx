@@ -1,0 +1,63 @@
+name: Daily screensaver video
+
+# Takes the video Grok put in the loboto-videos repo, checks it, and publishes it to the screensaver.
+on:
+  schedule:
+    - cron: '17 15,21 * * *'   # twice a day, in case the first run comes before the upload; one video per run
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency: daily-video
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the inbox
+        id: inbox
+        run: |
+          if git ls-remote https://github.com/${{ github.repository_owner }}/loboto-videos HEAD >/dev/null 2>&1; then
+            git clone -q --depth 1 https://github.com/${{ github.repository_owner }}/loboto-videos "$RUNNER_TEMP/inbox"
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The public repo loboto-videos doesn't exist yet, so there is nothing to do."
+          fi
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+
+      - name: Install the video tools
+        if: steps.inbox.outputs.found == 'yes'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy >/dev/null
+
+      - name: Check and add the video
+        id: take
+        if: steps.inbox.outputs.found == 'yes'
+        run: /usr/bin/python3 screensaver/daily.py take "$RUNNER_TEMP/inbox" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+      - name: Publish
+        if: steps.inbox.outputs.found == 'yes'
+        run: |
+          git add screensaver
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -m 'Daily screensaver video'
+          git pull -q --rebase origin main
+          git push -q origin HEAD:main
+
+      - name: Refresh the website
+        if: steps.inbox.outputs.found == 'yes' || github.event_name == 'workflow_dispatch'
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" --jq .status
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Report rejected videos
+        if: steps.take.outputs.rejected != '' && steps.take.outputs.rejected != '0'
+        run: echo "::error::A video was rejected. The reason is in screensaver/daily-log.json"; exit 1
