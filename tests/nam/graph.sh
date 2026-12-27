@@ -1,12 +1,16 @@
 P=com.lobotone.graph
 js() { adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r') >/dev/null; timeout 30 node tests/nam/ev.js "$1"; }
-ST='JSON.stringify({name:Graph.name,t:Graph.cur.currentTime,err:Graph.cur.error&&Graph.cur.error.message,have:Graph.have.length,getting:Graph.getting,next:Graph.upNext,live:document.querySelectorAll("video.live").length,ask:!document.getElementById("ask").hidden,w:innerWidth,h:innerHeight,flip:getComputedStyle(document.getElementById("stage")).transform})'
+V='Graph.name+" t="+Graph.cur.currentTime.toFixed(1)+" live="+document.querySelectorAll("video.live").length'
 adb install -r graph/android/app/build/outputs/apk/debug/app-debug.apk; adb logcat -c
-adb shell am start -n $P/.MainActivity; sleep 12; echo "GR first $(js "$ST")"
-js 'document.querySelector("[data-flip=\"1\"]").click()'; echo "GR upd $(js 'GraphApp.updState()')"
-for i in 1 2 3 4 5 6; do sleep 10; echo "GR $(js "$ST")"; done
-js 'Graph.cur.currentTime=Graph.cur.duration-1'; sleep 10; echo "GR next $(js "$ST")"
-echo "GR focus $(adb shell dumpsys window | grep -m1 mCurrentFocus)"; echo "GR awake $(adb shell dumpsys window | grep -c -i KEEP_SCREEN_ON) bright $(adb shell dumpsys window windows | grep -m1 -o 'sbrt=[0-9.]*')"
-adb shell input keyevent HOME; sleep 3; adb shell am start -n $P/.MainActivity; sleep 5; echo "GR back $(js "$ST")"; sleep 3; echo "GR back $(js "$ST")"
-adb shell am force-stop $P; adb shell svc wifi disable; adb shell svc data disable; sleep 2; adb shell am start -n $P/.MainActivity; sleep 12; echo "GR offline restart $(js "$ST")"
-adb logcat -d | grep -E "FATAL|LobotoGraph|AndroidRuntime" | tail -12 | cut -c1-200 | sed 's/^/GR log /'
+adb shell am start -n $P/.MainActivity; sleep 12; js 'document.querySelector("[data-flip=\"0\"]").click()'
+echo "GR apps $(js 'JSON.stringify(JSON.parse(GraphApp.musicApps()).map(a=>[a.id,a.name,a.icon.length]))') on=$(js 'GraphApp.musicOn()')"
+adb shell am start-foreground-service -n $P/.FakeMusic; sleep 4
+echo "GR music started on=$(js 'GraphApp.musicOn()') $(js "$V")"
+js 'Graph.step(1)'; sleep 8; echo "GR changed video on=$(js 'GraphApp.musicOn()') $(js "$V")"
+js 'Graph.music(true)'; for k in toggle toggle next prev; do js "document.querySelector('[data-key=$k]').click()" >/dev/null; sleep 2; echo "GR after $k on=$(js 'GraphApp.musicOn()')"; done
+adb shell input keyevent BACK; sleep 1; echo "GR back closes music: $(js 'document.getElementById("mus").hidden')"
+I=$(js 'JSON.parse(GraphApp.musicApps())[0]?.id'); js "GraphApp.musicOpen('$I')"; sleep 5; echo "GR opened $I: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity')"
+adb shell am start -n $P/.MainActivity; sleep 6; echo "GR returned on=$(js 'GraphApp.musicOn()') $(js "$V")"
+echo "GR focus: $(adb shell dumpsys audio | grep -A8 'Audio Focus stack' | grep source | tr '\n' '|' | cut -c1-400)"
+js 'GraphApp.setMusicAuto(true)'; js 'GraphApp.musicKey("toggle")'; sleep 1; adb shell input keyevent BACK; sleep 3; adb shell am start -n $P/.MainActivity; sleep 8; echo "GR auto start on=$(js 'GraphApp.musicOn()')"
+adb logcat -d | grep -E "FATAL|FakeMusic|LobotoGraph" | tail -25 | cut -c1-200 | sed 's/^/GR log /'
