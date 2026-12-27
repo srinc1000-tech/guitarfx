@@ -1,19 +1,14 @@
 {
   "videos": [
     {
+      "file": "amps-glide.mp4",
+      "size": 8816899,
+      "added": "2026-12-26"
+    },
+    {
       "file": "guitars-glide-and-show.mp4",
       "size": 17106403,
       "added": "2026-12-23"
-    },
-    {
-      "file": "guitars-glide.mp4",
-      "size": 6390588,
-      "added": "2026-12-23"
-    },
-    {
-      "file": "guitars.mp4",
-      "size": 12688430,
-      "added": "2026-12-22"
     },
     {
       "file": "free-creatures-3.mp4",
