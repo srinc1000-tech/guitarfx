@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -23,6 +26,7 @@ import androidx.webkit.WebViewAssetLoader
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var updater: Updater
+    private val music by lazy { Music(this) }
     private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
 
     private fun brightness() {
@@ -35,6 +39,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         brightness(); hideBars()
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
@@ -61,6 +66,7 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(Bridge(), "GraphApp")
         setContentView(web)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        if (savedInstanceState == null && prefs.getBoolean("musicAuto", false)) Handler(Looper.getMainLooper()).postDelayed({ if (!music.playing()) music.key("play") }, 1500)
     }
 
     private fun hideBars() {
@@ -71,12 +77,22 @@ class MainActivity : Activity() {
         }
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        web.evaluateJavascript("!!(window.onBack && window.onBack())") { if (it != "true") finish() }
+    }
     override fun onStart() { super.onStart(); web.onResume(); updater.started() }
     override fun onStop() { super.onStop(); web.onPause(); updater.stopped() }
 
     inner class Bridge {
         @JavascriptInterface fun bright() = prefs.getBoolean("bright", true)
         @JavascriptInterface fun setBright(on: Boolean) { prefs.edit().putBoolean("bright", on).apply(); runOnUiThread { brightness() } }
+        @JavascriptInterface fun musicApps(): String = music.apps()
+        @JavascriptInterface fun musicOpen(id: String) { runOnUiThread { music.open(id) } }
+        @JavascriptInterface fun musicOn() = music.playing()
+        @JavascriptInterface fun musicKey(k: String) = music.key(k)
+        @JavascriptInterface fun musicAuto() = prefs.getBoolean("musicAuto", false)
+        @JavascriptInterface fun setMusicAuto(on: Boolean) { prefs.edit().putBoolean("musicAuto", on).apply() }
         @JavascriptInterface fun updState(): String = updater.state()
         @JavascriptInterface fun updInstall() { runOnUiThread { updater.install() } }
     }
