@@ -68,7 +68,7 @@
   // It may run for days: if the picture stands still although it should play, start it again.
   let lastAt = -1, still = 0;
   setInterval(() => {
-    if (paused || document.hidden || !$('ask').hidden && !NATIVE) return;
+    if (paused || document.hidden || (!$('ask').hidden && !NATIVE)) return;
     if (cur.currentTime !== lastAt) { lastAt = cur.currentTime; still = 0; return; }
     if (++still === 2) start(); else if (still >= 5) { still = 0; show(name || ''); }
   }, 3000);
@@ -131,6 +131,43 @@
     S.flip = b.dataset.flip === '1'; store.set('graph.flip', S.flip); $('ask').hidden = true; paint(); awake(); full(); start();
   });
 
+  // ---- music: whatever music app the person has plays behind the videos, which are silent
+  const HINT = 'Pick something and press play there, then come back here. The music keeps going.';
+  let musTimer = 0;
+  function musPaint() {
+    if (!NATIVE) return;
+    const on = NATIVE.musicOn();
+    $('musIcon').setAttribute('d', on ? 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' : 'M8 5v14l11-7z');
+    $('musIcon').closest('button').setAttribute('aria-label', on ? 'Pause music' : 'Play music');
+  }
+  function music(on) {
+    $('mus').hidden = !on; clearInterval(musTimer); if (!on) return;
+    bar(false);
+    let apps = [];
+    if (NATIVE) { try { apps = JSON.parse(NATIVE.musicApps()); } catch { /* none */ } musPaint(); musTimer = setInterval(musPaint, 1000); }
+    else apps = [{ name: 'Spotify', url: 'https://open.spotify.com/' }, { name: 'Apple Music', url: 'https://music.apple.com/' }, { name: 'YouTube Music', url: 'https://music.youtube.com/' }, { name: 'Pandora', url: 'https://www.pandora.com/' }];
+    $('musKeys').hidden = !NATIVE || !apps.length;
+    $('musAuto').hidden = !NATIVE || !apps.length;
+    $('musHint').textContent = apps.length ? HINT : 'No music app found on this device. Install Spotify or another one, then open this again.';
+    $('musApps').replaceChildren(...apps.map((a) => {
+      const b = document.createElement('button');
+      if (a.icon) { const i = new Image(); i.src = a.icon; i.alt = ''; b.append(i); } else b.className = 'plain';
+      b.append(a.name);
+      b.addEventListener('click', () => { if (NATIVE) NATIVE.musicOpen(a.id); else window.open(a.url, '_blank', 'noopener'); });
+      return b;
+    }));
+  }
+  $('music').addEventListener('click', (e) => { e.stopPropagation(); music(true); });
+  $('musClose').addEventListener('click', () => music(false));
+  $('mus').addEventListener('click', (e) => { if (e.target === $('mus')) music(false); });
+  for (const b of $('musKeys').querySelectorAll('button')) b.addEventListener('click', () => { NATIVE.musicKey(b.dataset.key); setTimeout(musPaint, 400); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') music(false); });
+  if (NATIVE) {
+    let on = NATIVE.musicAuto(); $('musAuto').setAttribute('aria-pressed', on);
+    $('musAuto').addEventListener('click', () => { on = !on; NATIVE.setMusicAuto(on); $('musAuto').setAttribute('aria-pressed', on); });
+  }
+  window.onBack = () => { if (!$('mus').hidden) { music(false); return true; } if (!$('bar').hidden) { bar(false); return true; } return false; };
+
   // ---- Android app only: brightness and updates
   if (NATIVE) {
     let b = NATIVE.bright(); $('bright').hidden = false; $('bright').setAttribute('aria-pressed', b);
@@ -148,6 +185,8 @@
   }
   const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   let lock = null, av = null;
+  // play alongside Spotify and the like instead of stopping them (iOS 16.4 and later)
+  if (!NATIVE && navigator.audioSession) try { navigator.audioSession.type = 'ambient'; } catch { /* old */ }
   if (!NATIVE && IOS) {   // iPhones refuse the screen lock in home-screen apps before iOS 18.4; a silent video with a sound track does it
     av = document.createElement('video'); av.className = 'awake'; av.playsInline = true; av.setAttribute('playsinline', ''); av.src = '../awake.mp4'; av.preload = 'auto';
     av.addEventListener('timeupdate', () => { if (av.currentTime > 50) av.currentTime = 1; });
@@ -163,6 +202,6 @@
 
   $('ask').hidden = S.flip !== null;
   document.body.classList.add('idle');
-  window.Graph = { get have() { return have; }, get name() { return name; }, get cur() { return cur; }, get upNext() { return upNext; }, get getting() { return getting; }, step, look, recheck() { checked = -1e9; return look(); } };
+  window.Graph = { get have() { return have; }, get name() { return name; }, get cur() { return cur; }, get upNext() { return upNext; }, get getting() { return getting; }, step, look, music, recheck() { checked = -1e9; return look(); } };
   show(have[0] || '').then(look);
 })();

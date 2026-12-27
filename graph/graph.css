@@ -28,3 +28,13 @@ h1 span { color: #34f0c8; }
 #ask .small { font-size: 15px; color: #a9c4bf; }
 #ask button { font-size: 17px; border-color: #34f0c8; min-width: 210px; }
 @media (max-height: 330px) { #ask img { display: none; } }
+#bar .row:first-child .big, .keys .big { width: 68px; height: 68px; background: #34f0c8; color: #03201a; border-color: #34f0c8; }
+#mus { position: fixed; inset: 0; display: flex; background: rgba(0, 0, 0, .72); overflow: auto; padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
+#mus .card { position: relative; margin: auto; width: min(680px, 100%); display: grid; gap: 14px; padding: 18px; border: 1px solid #2b5a55; border-radius: 22px; background: #071011; }
+#mus h2 { margin: 0 50px; font-size: 19px; font-weight: 650; text-align: center; }
+#mus p { margin: 0; text-align: center; font-size: 15px; line-height: 1.4; color: #a9c4bf; }
+#musClose { position: absolute; top: 8px; right: 8px; width: 48px; padding: 10px; border: 0; background: none; }
+.keys button { width: 54px; height: 54px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+.apps button { display: flex; align-items: center; gap: 10px; padding: 8px 18px 8px 10px; }
+.apps button.plain { padding: 8px 18px; }
+.apps img { width: 32px; height: 32px; border-radius: 8px; }

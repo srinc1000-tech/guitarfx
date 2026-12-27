@@ -1,5 +1,5 @@
 // Lets Loboto-Graph open without internet. The videos are kept by the page itself.
-const V = 'lobotograph-v1';
+const V = 'lobotograph-v2';
 const FILES = ['./', 'graph.css', 'graph.js', 'michroma.woff2', 'icon-192.png', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('lobotograph-') && k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

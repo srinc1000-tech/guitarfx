@@ -26,12 +26,28 @@
     <button id="next" aria-label="Next video"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z"/></svg></button>
   </div>
   <div class="row chips">
+    <button id="music">♪ Music</button>
     <button id="flip" aria-pressed="false">Flip for hologram box</button>
     <button id="one" aria-pressed="false">Repeat this one</button>
     <button id="bright" aria-pressed="true" hidden>Full brightness</button>
     <button id="upd" class="go" hidden>Update the app</button>
   </div>
   <p id="info" role="status"></p>
+</div>
+
+<div id="mus" role="dialog" aria-label="Music" hidden>
+  <div class="card">
+    <button id="musClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.400z"/></svg></button>
+    <h2>Music behind the holograms</h2>
+    <div class="row keys" id="musKeys" hidden>
+      <button data-key="prev" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
+      <button data-key="toggle" class="big" aria-label="Play music"><svg viewBox="0 0 24 24"><path id="musIcon" d="M8 5v14l11-7z"/></svg></button>
+      <button data-key="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z"/></svg></button>
+    </div>
+    <div class="row apps" id="musApps"></div>
+    <p id="musHint"></p>
+    <div class="row chips"><button id="musAuto" aria-pressed="false" hidden>Start music when the app opens</button></div>
+  </div>
 </div>
 
 <div id="ask" hidden>
