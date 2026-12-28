@@ -40,7 +40,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val LIKELY = Regex("chocolate|m-?vave|midi|foot|pedal|cube|airstep|blueboard|widi", RegexOption.IGNORE_CASE)
         const val PERM_REQUEST = 2
         const val MAX_SAVED = 4
-        const val RETRY_MS = 15000L
+        const val RETRY_MS = 1000L
     }
 
     private val mm: MidiManager? = act.getSystemService(Context.MIDI_SERVICE) as? MidiManager
