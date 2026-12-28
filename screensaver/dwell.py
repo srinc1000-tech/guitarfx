@@ -73,17 +73,31 @@ def swing(s, a, b, want):
     p = pos[-1] - 1; pos += [p - t + t * t / (2 * K) for t in range(2 * K)]
     while p < n - .5: pos.append(p); p += 1
     return [a + min(x, n - 1) for x in pos]
+def slow(a, b, want):
+    """For one that walks but never repeats a pose: every frame once, with new frames in between, easing in and out of the slower pace."""
+    n = b - a; lo, hi = .05, 1.
+    for _ in range(40):
+        v = (lo + hi) / 2; pos = []; p = 0.
+        while p < n - 1:
+            pos.append(p); e = min(1, min(p, n - 1 - p) / 10); p += 1 + (v - 1) * e * e * (3 - 2 * e)
+        lo, hi = (v, hi) if len(pos) > n + want else (lo, v)
+    return [a + x for x in pos]
 if __name__ == '__main__':
     src = sys.argv[2]; s = read(src, 240, 135)
-    # 163w,320,...: the middle of each blend into the next creature; w after a number: that creature walks. "end" names the last one.
+    # 163w,320,...: the middle of each blend into the next creature; w after a number: that creature walks (loops through repeated poses); s: it walks but never repeats a pose (slowed down with in-between frames). "end" names the last one.
     make = sys.argv[1] == 'make'; items = sys.argv[4 if make else 3].split(','); hard = 'hard' in sys.argv
-    walk = [x.endswith('w') for x in items]; B = [int(x.rstrip('w')) for x in items[:-1]]; G = 0 if hard else 7
+    walk = [x.endswith('w') for x in items]; slower = [x.endswith('s') for x in items]; B = [int(x.rstrip('ws')) for x in items[:-1]]; G = 0 if hard else 7
     B = [-G] + B + [len(s) + G]; order = []          # order: ('f', frame) or ('m', j, i, w), one per output frame
     joins = []; note = []
     for k in range(len(B) - 1):
         a, b = B[k] + G, B[k + 1] - G; want = B[k + 1] - B[k] - (G if k in (0, len(B) - 2) else 0)
         if k and not hard: order += [('f', f) for f in range(B[k] - G, B[k] + G)]
-        n0 = len(order); note.append(n0); seq, tail = plan(s, a, b, want); worst = max([c for *_, c in seq] or [9]); tot = sum(j - x + M for x, j, i, c in seq) + tail[1] - tail[0]
+        n0 = len(order); note.append(n0)
+        if slower[k]:
+            for p in slow(a, b, want):
+                f = int(p); w = p - f; order.append(('f', f) if w < .02 or f + 1 >= b else ('m', f, f + 1, w))
+            print(k, f'{(b - a) / 24:.1f}s -> {(len(order) - n0) / 24:.1f}s slow'); continue
+        seq, tail = plan(s, a, b, want); worst = max([c for *_, c in seq] or [9]); tot = sum(j - x + M for x, j, i, c in seq) + tail[1] - tail[0]
         if walk[k] or (worst < .14 and tot > 1.8 * (b - a)):
             for x, j, i, c in seq:
                 order += [('f', f) for f in range(x, j)]; joins.append((len(order), round(c, 2), k))
@@ -100,14 +114,15 @@ if __name__ == '__main__':
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', f'scale={W}:{H}:flags=lanczos', '-pix_fmt', 'bgr24', '-f', 'rawvideo', raw], check=True)
         full = np.memmap(raw, np.uint8, 'r').reshape(-1, H, W, 3); out = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', '24', '-i', '-', '-c:v', 'libx264', '-crf', '12', '-preset', 'fast', '-pix_fmt', 'yuv420p', sys.argv[3]], stdin=subprocess.PIPE)
         dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM); gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
-        def flow(p, q):
+        def flow(p, q, fine):
+            if fine: return cv2.GaussianBlur(dis.calc(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), cv2.cvtColor(q, cv2.COLOR_BGR2GRAY), None), (0, 0), 2)
             z = lambda x: cv2.resize(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), (W // 2, H // 2), interpolation=cv2.INTER_AREA)
             return cv2.resize(cv2.GaussianBlur(dis.calc(z(p), z(q), None), (0, 0), 3), (W, H)) * 2
-        def morph(p, q, w):
-            f, g = flow(p, q), flow(q, p)
+        def morph(p, q, w, fine=False):
+            f, g = flow(p, q, fine), flow(q, p, fine)
             P = cv2.remap(p, gx - w * f[..., 0], gy - w * f[..., 1], cv2.INTER_LINEAR); Q = cv2.remap(q, gx - (1 - w) * g[..., 0], gy - (1 - w) * g[..., 1], cv2.INTER_LINEAR)
             return cv2.addWeighted(P, 1 - w, Q, w, 0)
         for o in order:
-            f = full[o[1]] if o[0] == 'f' else morph(full[o[1]], full[o[2]], o[3])
+            f = full[o[1]] if o[0] == 'f' else morph(full[o[1]], full[o[2]], o[3], o[2] == o[1] + 1)
             out.stdin.write(cv2.cvtColor(f, cv2.COLOR_BGR2RGB).tobytes())
         out.stdin.close(); out.wait(); __import__('os').remove(raw); json.dump({'joins': joins, 'starts': note, 'order': order}, open(sys.argv[3] + '.json', 'w'))

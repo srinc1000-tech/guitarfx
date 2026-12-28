@@ -22,4 +22,4 @@ To stop it, disable the "Daily screensaver video" workflow on the repo's Actions
 
 ## Making each creature stay longer
 
-`dwell.py make IN OUT 163,320w,477,...,end` doubles the time each creature is on screen. The numbers are the frames in the middle of each blend to the next creature; `w` marks one that walks (it loops through repeated poses instead of swaying back and forth). Then run `add.sh` on the result.
+`dwell.py make IN OUT 163,320w,477,...,end` doubles the time each creature is on screen. The numbers are the frames in the middle of each blend to the next creature; `w` marks one that walks (it loops through repeated poses instead of swaying back and forth). Then run `add.sh` on the result. `s` marks a walker that never repeats a pose: it is slowed down with in-between frames.
