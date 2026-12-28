@@ -160,9 +160,11 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val m = mm ?: return
         if (info.outputPortCount == 0 || open.containsKey(info.id)) return
         if (info.type == MidiDeviceInfo.TYPE_BLUETOOTH) return // opened through connectBt()
-        try { m.openDevice(info, { dev -> if (dev != null) attach(dev) }, handler) } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi open", e) }
+        try { m.openDevice(info, { dev -> try { if (dev != null && hasInfo(dev)) attach(dev) } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi attach", e) } }, handler) } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi open", e) }
     }
 
+    @Suppress("UNNECESSARY_SAFE_CALL", "SENSELESS_COMPARISON")
+    private fun hasInfo(d: MidiDevice?): Boolean { val i: MidiDeviceInfo? = d?.info; return i != null }
     private fun attach(dev: MidiDevice) {
         val info = dev.info
         if (open.containsKey(info.id)) { try { dev.close() } catch (e: Exception) {} ; return }
@@ -180,7 +182,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
 
     private fun nameOf(info: MidiDeviceInfo) = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
         ?: info.properties.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "MIDI device"
-    private fun rename() { name = open.values.map { nameOf(it.info) }.distinct().joinToString(" + ") }
+    private fun rename() { name = open.values.filter { hasInfo(it) }.map { nameOf(it.info) }.distinct().joinToString(" + ") }
 
     private fun closeId(id: Int) {
         ports.remove(id)?.forEach { try { it.close() } catch (e: Exception) {} }
@@ -311,7 +313,9 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val dev = try { adapter.getRemoteDevice(address) } catch (e: Exception) { return }
         if (isOpen(address)) { setStatus("connected"); return }
         if (!quiet) setStatus("connecting")
-        try { m.openBluetoothDevice(dev, { md ->
+        try { m.openBluetoothDevice(dev, { got -> try {
+            // one that drops off while it is being opened arrives without its details, which used to end the app
+            val md = if (hasInfo(got)) got else { try { got?.close() } catch (e: Exception) {}; null }
             if (md == null) failed++
             if (pending == address) pendingAt = 0L
             if (md != null) {
@@ -322,7 +326,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
                 store(if (quiet) l.map { if (it.first == address) address to n else it } else listOf(address to n) + l.filter { it.first != address })
                 attach(md)
             } else if (!quiet) setStatus(if (open.isEmpty()) "connectfail" else "nomore")
-        }, handler) } catch (e: Exception) {   // the limit above, or Bluetooth switched off this moment
+        } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi bluetooth opened", e); failed++ } }, handler) } catch (e: Exception) {   // the limit above, or Bluetooth switched off this moment
             android.util.Log.w("BrainJarFX", "midi bluetooth", e); failed = MAX_FAILED
             if (!quiet) setStatus(if (open.isEmpty()) "connectfail" else "nomore")
         }
