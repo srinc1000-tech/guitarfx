@@ -1,5 +1,5 @@
 // Lets Loboto-Gram open without internet. The videos are kept by the page itself.
-const V = 'lobotogram-v2';
+const V = 'lobotogram-v3';
 const FILES = ['./', 'gram.css', 'gram.js', 'michroma.woff2', 'icon-192.png', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('lobotogram-') && k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

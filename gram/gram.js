@@ -10,7 +10,9 @@
   const MAX = 200e6;      // most it keeps on the device
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private */ } } };
   const box = () => caches.open('gfx-savers');   // on the website this is shared with Loboto-Tone, so nothing downloads twice
-  const S = { flip: store.get('gram.flip', null), one: false };
+  const SPEEDS = [[1, 'normal'], [0.75, 'slow'], [0.5, 'slower']];   // the videos have 24 pictures a second, so below half it would stutter
+  const S = { flip: store.get('gram.flip', null), one: false, speed: store.get('gram.speed', 0.75) };
+  if (!SPEEDS.some((s) => s[0] === S.speed)) S.speed = 0.75;
   let have = store.get('gfx.savers', []); if (!Array.isArray(have)) have = [];
   have = have.filter((n) => typeof n === 'string');
   let name = null, upNext = null, paused = false, busy = false, checked = -1e9, getting = 0, turn = 0;
@@ -39,6 +41,7 @@
     v.style.zIndex = 2; o.style.zIndex = 1; v.classList.add('live');
     setTimeout(() => { if (o !== cur) unload(o); }, 900);
   }
+  function pace(v) { v.defaultPlaybackRate = S.speed; v.playbackRate = S.speed; }   // both: loading a video goes back to the default
   function start() { if (paused) return; const p = cur.play(); if (p && p.catch) p.catch(() => {}); }
   async function show(n) {
     const t = ++turn; let src = BUILTIN, url = '';
@@ -50,7 +53,7 @@
     }
     name = n;
     if (cur.getAttribute('src')) cur = pair[cur === pair[0] ? 1 : 0];
-    unload(cur); cur.url = url; cur.loop = S.one; cur.src = src; lastAt = -1; still = 0;
+    unload(cur); cur.url = url; cur.loop = S.one; cur.src = src; pace(cur); lastAt = -1; still = 0;
     start(); paint();
   }
   function step(d, auto) {
@@ -111,6 +114,7 @@
   function paint() {
     $('stage').classList.toggle('flip', !!S.flip);
     $('flip').setAttribute('aria-pressed', !!S.flip); $('one').setAttribute('aria-pressed', S.one);
+    $('speed').textContent = 'Speed: ' + SPEEDS.find((s) => s[0] === S.speed)[1];
     $('play').setAttribute('aria-label', paused ? 'Play' : 'Pause');
     $('playIcon').setAttribute('d', paused ? 'M8 5v14l11-7z' : 'M7 5h3.600v14H7zM13.400 5H17v14h-3.600z');
     const l = list();
@@ -126,6 +130,7 @@
   $('next').addEventListener('click', () => { step(1); });
   $('play').addEventListener('click', () => { paused = !paused; if (paused) cur.pause(); else start(); paint(); });
   $('flip').addEventListener('click', () => { S.flip = !S.flip; store.set('gram.flip', S.flip); paint(); });
+  $('speed').addEventListener('click', () => { S.speed = SPEEDS[(SPEEDS.findIndex((s) => s[0] === S.speed) + 1) % SPEEDS.length][0]; store.set('gram.speed', S.speed); pace(cur); paint(); });
   $('one').addEventListener('click', () => { S.one = !S.one; cur.loop = S.one; paint(); });
   for (const b of $('ask').querySelectorAll('button')) b.addEventListener('click', () => {
     S.flip = b.dataset.flip === '1'; store.set('gram.flip', S.flip); $('ask').hidden = true; paint(); awake(); full(); start();
