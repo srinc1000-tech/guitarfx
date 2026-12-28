@@ -17,7 +17,14 @@ J
 adb push /tmp/kb.json /data/local/tmp/kb.json >/dev/null; (adb shell uinput /data/local/tmp/kb.json 2>&1 | head -3 &) ; sleep 9
 echo "CL keyboard-type device connected: config $(adb shell am get-config | head -1 | grep -oE '(nokeys|qwerty|12key)[^ ]*') $(js "$T") events: $(ev)"; sleep 12
 echo "CL device gone: $(js "$T") events: $(ev)"
-begin; adb shell input keyevent BACK; sleep 5; echo "CL back: top=$(top) $(js "$T") events: $(ev)"
-begin; echo "CL reopened"; adb shell settings put system font_scale 1.15; sleep 8; echo "CL text size changed: $(js "$T") events: $(ev)"
-adb shell settings put system font_scale 1.0; sleep 5; begin; adb shell input keyevent POWER; sleep 6; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 6; echo "CL screen off/on: $(js "$T") $(js 'JSON.parse(NativeAudio.poll()).running') events: $(ev)"
-echo "CL section shown: $(js 'document.getElementById("drawer").classList.add("open"); const r=document.getElementById("diarySec").getBoundingClientRect(); JSON.stringify([document.getElementById("diarySec").hidden,Math.round(r.height),Math.round(r.top),document.getElementById("drawer").scrollHeight])') diary: $(js 'NativeAudio.diary()' | cut -c1-600)"
+B() { adb shell input keyevent BACK; sleep ${1:-3}; }
+begin; js 'document.getElementById("btnMenu").click()' >/dev/null; sleep 1; echo "CL menu open: $(js 'document.getElementById("drawer").classList.contains("open")')"; adb shell screencap -p /sdcard/a.png; B; echo "CL back closes menu: open=$(js 'document.getElementById("drawer").classList.contains("open")') top=$(top)"
+js 'document.getElementById("tuner").hidden=false' >/dev/null; B; echo "CL back closes tuner: hidden=$(js 'document.getElementById("tuner").hidden')"
+js 'StudioUI.open&&StudioUI.open()' >/dev/null; sleep 1; S0=$(js 'document.getElementById("studio").hidden'); B; echo "CL studio hidden before=$S0 after=$(js 'document.getElementById("studio").hidden')"
+js 'Holo.setPreview(true)' >/dev/null; sleep 1; B 1; B 1; echo "CL hologram + 2 backs: top=$(top)"; sleep 3
+B 1; echo "CL one back: top=$(top) toast=$(js 'document.getElementById("toast").textContent') events: $(ev)"; sleep 4; B 1; echo "CL one more, later: top=$(top)"; sleep 4
+for z in "settings put system font_scale 1.15" "wm density 480" "settings put system font_scale 1.0" "wm density reset"; do adb shell $z; sleep 5; echo "CL after '$z': $(js "$T") $(js 'JSON.parse(NativeAudio.poll()).running')"; done
+adb logcat -b events -c; adb shell cmd overlay enable com.android.theme.font.notoserifsource >/dev/null 2>&1; adb shell cmd overlay list | grep -m3 '\[ \]'; sleep 5; echo "CL theme change: $(js "$T") events: $(ev)"
+adb shell input keyevent HOME; sleep 6; begin; echo "CL home and back: $(js "$T") $(js 'JSON.parse(NativeAudio.poll()).running')"
+adb shell input keyevent BACK; adb shell input keyevent BACK; sleep 4; echo "CL two quick backs: top=$(top)"
+adb shell am start -n $P/com.brainjar.fx.MainActivity >/dev/null; ready; echo "CL list: $(js 'document.getElementById("diaryText").textContent.replace(/\n/g," / ")')"
