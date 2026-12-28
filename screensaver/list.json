@@ -1,13 +1,13 @@
 {
   "videos": [
     {
-      "file": "wild-animals-2.mp4",
-      "size": 12105518,
+      "file": "wild-animals-2-long.mp4",
+      "size": 21835342,
       "added": "2026-12-26"
     },
     {
-      "file": "wild-animals.mp4",
-      "size": 12827316,
+      "file": "wild-animals-long.mp4",
+      "size": 24317104,
       "added": "2026-12-26"
     },
     {
@@ -21,18 +21,18 @@
       "added": "2026-12-23"
     },
     {
-      "file": "free-creatures-3.mp4",
-      "size": 11482419,
+      "file": "free-creatures-3-long.mp4",
+      "size": 21007032,
       "added": "2026-12-22"
     },
     {
-      "file": "free-creatures-2.mp4",
-      "size": 13020065,
+      "file": "free-creatures-2-long.mp4",
+      "size": 24945122,
       "added": "2026-12-22"
     },
     {
-      "file": "free-creatures.mp4",
-      "size": 13351593,
+      "file": "free-creatures-long.mp4",
+      "size": 26265442,
       "added": "2026-12-22"
     }
   ]

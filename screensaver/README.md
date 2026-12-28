@@ -19,3 +19,7 @@ Grok Bot puts one video a day in `inbox/` of the public repo `loboto-videos`. Th
 When the list passes 195 MB, the oldest `daily-` videos are removed. Videos added by hand always stay.
 
 To stop it, disable the "Daily screensaver video" workflow on the repo's Actions tab.
+
+## Making each creature stay longer
+
+`dwell.py make IN OUT 163,320w,477,...,end` doubles the time each creature is on screen. The numbers are the frames in the middle of each blend to the next creature; `w` marks one that walks (it loops through repeated poses instead of swaying back and forth). Then run `add.sh` on the result.

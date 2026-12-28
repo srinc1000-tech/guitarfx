@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const NATIVE = window.GramApp || null;
   const BASE = NATIVE ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : '../screensaver/';
-  const BUILTIN = NATIVE ? 'screensaver.mp4' : '../screensaver.mp4';
+  const BUILTIN = 'screensaver.mp4';
   const MAX = 200e6;      // most it keeps on the device
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private */ } } };
   const box = () => caches.open('gfx-savers');   // on the website this is shared with Loboto-Tone, so nothing downloads twice
