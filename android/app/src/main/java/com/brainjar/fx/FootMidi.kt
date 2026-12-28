@@ -41,6 +41,11 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         const val PERM_REQUEST = 2
         const val MAX_SAVED = 4
         const val RETRY_MS = 15000L
+        // Android lets an app open 64 Bluetooth MIDI connections, never gives back the failed ones, and throws an error at the
+        // next. So the app looks for a remembered device's signal first, opens it only when it is there, and stops well before 64.
+        const val MAX_FAILED = 40
+        const val LOOK_MS = 4000L
+        @Volatile private var failed = 0      // for as long as the app's process lives
     }
 
     private val mm: MidiManager? = act.getSystemService(Context.MIDI_SERVICE) as? MidiManager
@@ -86,12 +91,41 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
             val off = saved().map { it.first }.filter { !isOpen(it) }
             if (off.isEmpty()) { pending = null; return }
             val next = off[(off.indexOf(pending) + 1) % off.size]
-            pending = next; pendingAt = now
-            connectBt(next, true)
+            if (failed < MAX_FAILED / 2 && direct.add(next)) { pending = next; pendingAt = now; connectBt(next, true) }   // one straight try each time the app opens
+            else look(off)
         }
     }
-    fun resume() { foreground = true; if (started) handler.postDelayed(reconnect, 500) }
-    fun pause() { foreground = false; handler.removeCallbacks(reconnect) }
+    private val direct = HashSet<String>()
+    private var looking: BluetoothLeScanner? = null
+    private var lookFor: Set<String> = emptySet()
+    private val lookCb = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val a = result.device.address
+            if (looking == null || a !in lookFor || isOpen(a)) return
+            stopLook(); pending = a; pendingAt = System.currentTimeMillis(); connectBt(a, true)
+        }
+    }
+    /** listens for a few seconds whether a remembered device is switched on and near */
+    @SuppressLint("MissingPermission")
+    private fun look(addresses: List<String>) {
+        if (looking != null || failed >= MAX_FAILED) return
+        val sc = try { (act.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner } catch (e: Exception) { null } ?: return
+        lookFor = addresses.toSet(); looking = sc
+        try {
+            sc.startScan(addresses.map { ScanFilter.Builder().setDeviceAddress(it).build() }, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(), lookCb)
+            handler.postDelayed(stopLookLater, LOOK_MS)
+        } catch (e: Exception) { looking = null }
+    }
+    private val stopLookLater = Runnable { stopLook() }
+    @SuppressLint("MissingPermission")
+    private fun stopLook() {
+        handler.removeCallbacks(stopLookLater)
+        val sc = looking ?: return
+        looking = null
+        try { sc.stopScan(lookCb) } catch (e: Exception) {}
+    }
+    fun resume() { foreground = true; direct.clear(); if (started) handler.postDelayed(reconnect, 500) }
+    fun pause() { foreground = false; handler.removeCallbacks(reconnect); stopLook() }
 
     /** Forgets a remembered Bluetooth device and disconnects it. */
     fun forget(address: String) {
@@ -113,19 +147,20 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         if (started) return
         started = true
         val m = mm ?: run { setStatus("unsupported"); return }
-        m.registerDeviceCallback(object : MidiManager.DeviceCallback() {
-            override fun onDeviceAdded(info: MidiDeviceInfo) { openInfo(info) }
-            override fun onDeviceRemoved(info: MidiDeviceInfo) { closeId(info.id) }
-        }, handler)
+        try { m.registerDeviceCallback(devices, handler) } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi", e) }
         for (info in m.devices) openInfo(info)
         handler.post(reconnect)   // the pedal and keyboard used before
     }
 
+    private val devices = object : MidiManager.DeviceCallback() {
+        override fun onDeviceAdded(info: MidiDeviceInfo) { openInfo(info) }
+        override fun onDeviceRemoved(info: MidiDeviceInfo) { closeId(info.id) }
+    }
     private fun openInfo(info: MidiDeviceInfo) {
         val m = mm ?: return
         if (info.outputPortCount == 0 || open.containsKey(info.id)) return
         if (info.type == MidiDeviceInfo.TYPE_BLUETOOTH) return // opened through connectBt()
-        m.openDevice(info, { dev -> if (dev != null) attach(dev) }, handler)
+        try { m.openDevice(info, { dev -> if (dev != null) attach(dev) }, handler) } catch (e: Exception) { android.util.Log.w("BrainJarFX", "midi open", e) }
     }
 
     private fun attach(dev: MidiDevice) {
@@ -158,7 +193,8 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
 
     fun close() {
         handler.removeCallbacksAndMessages(null); started = false
-        stopScan()
+        try { mm?.unregisterDeviceCallback(devices) } catch (e: Exception) {}
+        stopScan(); stopLook()
         for (id in open.keys.toList()) closeId(id)
     }
 
@@ -210,7 +246,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         if (adapter == null) { setStatus("nobt"); return }
         if (!adapter.isEnabled) { setStatus("btoff"); return }
         val sc = adapter.bluetoothLeScanner ?: run { setStatus("btoff"); return }
-        stopScan()
+        stopScan(); stopLook()
         found.clear()
         // pedals already paired in Android's Bluetooth settings stop advertising once connected
         try {
@@ -275,7 +311,8 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val dev = try { adapter.getRemoteDevice(address) } catch (e: Exception) { return }
         if (isOpen(address)) { setStatus("connected"); return }
         if (!quiet) setStatus("connecting")
-        m.openBluetoothDevice(dev, { md ->
+        try { m.openBluetoothDevice(dev, { md ->
+            if (md == null) failed++
             if (pending == address) pendingAt = 0L
             if (md != null) {
                 val l = saved()
@@ -285,6 +322,9 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
                 store(if (quiet) l.map { if (it.first == address) address to n else it } else listOf(address to n) + l.filter { it.first != address })
                 attach(md)
             } else if (!quiet) setStatus(if (open.isEmpty()) "connectfail" else "nomore")
-        }, handler)
+        }, handler) } catch (e: Exception) {   // the limit above, or Bluetooth switched off this moment
+            android.util.Log.w("BrainJarFX", "midi bluetooth", e); failed = MAX_FAILED
+            if (!quiet) setStatus(if (open.isEmpty()) "connectfail" else "nomore")
+        }
     }
 }
