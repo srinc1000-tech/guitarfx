@@ -107,6 +107,7 @@ class MainActivity : Activity() {
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
         diary.start()
+        if (soundWasOn) { soundWasOn = false; wantAudio = true }
         this.loader = loader
         web = makeWeb()
         billing = Billing(this) { state ->
@@ -249,10 +250,22 @@ class MainActivity : Activity() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = inputChanged()
     }
 
-    override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
+    // Back (a swipe from the edge is easily made by accident) never closes the app straight away: the page closes what is
+    // open on top, and otherwise asks for a second one
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        web.evaluateJavascript("window.onBack ? !!window.onBack() : false") { r ->
+            if (r != "true") { diary.note("Closed with Back, pressed twice"); finish() }
+        }
+    }
+    companion object { @Volatile var soundWasOn = false }   // outlives a restart of the screen
+
+    override fun onDestroy() {
+        if (isChangingConfigurations) { soundWasOn = wantAudio; diary.note("Android restarted the screen after a settings change") }
+        if (::foot.isInitialized) foot.close(); (getSystemService(AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(deviceCallback); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
-    override fun onStop() { super.onStop(); onScreen = false; main.removeCallbacks(watch); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
+    override fun onStop() { super.onStop(); onScreen = false; if (wantAudio && !isFinishing && !isChangingConfigurations && !picking) diary.left((getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive); main.removeCallbacks(watch); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
     override fun onStart() {
         super.onStart(); onScreen = true; main.removeCallbacks(watch); main.postDelayed(watch, 2000); if (wantAudio) NativeEngine.start(externalInputId(), outputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }

@@ -553,14 +553,26 @@ if (window.NativeAudio && NativeAudio.diary) {
   const read = () => { try { return JSON.parse(NativeAudio.diary()); } catch { return []; } };
   const show = () => {
     const l = read(); $('diarySec').hidden = false; $('diaryCopy').hidden = !l.length;
-    $('diaryText').textContent = l.length ? l.slice(-4).reverse().map((x) => `${x.when}: ${x.text}.`).join('\n') : 'Nothing has gone wrong so far. If the app or the sound stops, the reason is noted here.';
+    $('diaryText').textContent = l.length ? l.slice(-6).reverse().map((x) => `${x.when}: ${x.text}.`).join('\n') : 'Nothing noted yet. If the app closes or the sound stops, the reason appears here.';
   };
   $('diaryText').style.whiteSpace = 'pre-line'; show(); setInterval(() => { if ($('drawer').classList.contains('open')) show(); }, 3000);
   $('diaryCopy').addEventListener('click', () => {
     NativeAudio.copyText(`Loboto-Tone ${NativeAudio.version()}\n${navigator.userAgent}\n` + read().map((x) => `${x.when} ${x.text}${x.detail ? '\n' + x.detail : ''}`).join('\n\n')); toast('Report copied', 2500);
   });
-  const c = NativeAudio.lastClose(); if (c) setTimeout(() => toast(`Loboto-Tone closed by itself last time: ${c}. The settings menu has a report`, 7000), 1500);
+  const c = NativeAudio.lastClose(); if (c) setTimeout(() => toast(`Loboto-Tone closed by itself last time: ${c}. The reason is in the settings menu, under Why it stopped`, 7000), 1500);
 }
+// Android's Back: close what is on top; on the pedalboard it takes two, so a stray swipe can't end a session. true = stay in the app
+let backT = -1e9;
+window.onBack = () => {
+  markActive();
+  if (typeof Holo !== 'undefined' && Holo.showing) { Holo.setPreview(false); return true; }   // face down: always a stray touch
+  const shut = [...document.querySelectorAll('#footPrompt, #tuner, #upgrade, #namScreen, #footScreen')].find((e) => !e.hidden);
+  if (shut) { const b = { tuner: 'tClose', upgrade: 'upClose', namScreen: 'namBack', footScreen: 'footBack', footPrompt: 'fpCancel' }[shut.id]; if (b) $(b).click(); else shut.querySelector('button')?.click(); return true; }
+  if ($('drawer').classList.contains('open')) { $('drawerClose').click(); return true; }
+  for (const [box, btn] of [['stMenu', 'stMenuClose'], ['stKeys', 'kbClose'], ['studio', 'stBack']]) { const e = $(box); if (e && !e.hidden && e.offsetWidth && $(btn)) { $(btn).click(); return true; } }
+  if (performance.now() - backT < 2500) return false;
+  backT = performance.now(); toast('Swipe or press Back once more to close Loboto-Tone', 2500); return true;
+};
 let verTaps = 0, verT = 0;
 function versionTap() { // 7 quick taps on the version line = developer unlock on this device
   const now = performance.now(); verTaps = now - verT < 800 ? verTaps + 1 : 1; verT = now;
