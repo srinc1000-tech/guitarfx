@@ -91,7 +91,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
             val off = saved().map { it.first }.filter { !isOpen(it) }
             if (off.isEmpty()) { pending = null; return }
             val next = off[(off.indexOf(pending) + 1) % off.size]
-            if (failed < MAX_FAILED / 2 && direct.add(next)) { pending = next; pendingAt = now; connectBt(next, true) }   // one straight try each time the app opens
+            if (true) { pending = next; pendingAt = now; connectBt(next, true) }   // one straight try each time the app opens
             else look(off)
         }
     }
