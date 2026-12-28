@@ -25,6 +25,8 @@ class Diary(private val act: Activity) {
         prefs.edit().putString("log", a.toString()).commit()   // at once: the app may be about to end
         Log.w("BrainJarFX", "diary: $text")
     }
+    /** the app went off the screen while it was in use: another app, Home, or the screen turned off. One line, updated each time. */
+    fun left(screenOn: Boolean) = note(if (screenOn) "Loboto-Tone went to the background (Home, or another app came up)" else "The phone's screen turned off")
     fun json(): String = prefs.getString("log", "[]") ?: "[]"
 
     fun start() {
@@ -55,7 +57,9 @@ class Diary(private val act: Activity) {
                 ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Android stopped it for using too much power or memory"
                 ApplicationExitInfo.REASON_SIGNALED -> "Android stopped it (signal ${x.status})"
                 ApplicationExitInfo.REASON_DEPENDENCY_DIED, ApplicationExitInfo.REASON_OTHER -> "Android stopped it"
-                else -> continue   // closed by the user, updated, permission changed
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED -> { note("An update was installed", x.timestamp); continue }
+                ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED -> { if (used) note("Closed from the phone's settings or app list", x.timestamp, x.description ?: ""); continue }
+                else -> { if (used) note("Loboto-Tone ended (Android reason ${x.reason})", x.timestamp, x.description ?: ""); continue }
             }
             val crash = x.reason in setOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR)
             if (!used && !crash) continue          // tidied away in the background, which is normal

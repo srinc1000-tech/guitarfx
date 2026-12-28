@@ -119,6 +119,11 @@
     <div class="row"><button id="updBtn">Check for updates</button></div>
     <label class="chk"><input type="checkbox" id="updAuto"> Update by itself: downloads over Wi-Fi or mobile data (about 35 MB each), installs after you leave the app (never while a loop or unsaved song would be lost)</label>
   </section>
+  <section id="diarySec" hidden>
+    <h3>Why it stopped</h3>
+    <p class="dim small" id="diaryText"></p>
+    <button id="diaryCopy">Copy the full report</button>
+  </section>
   <section class="prosec">
     <h3>Loboto-Tone Pro</h3>
     <p class="dim small" id="proStatus"></p>
@@ -195,11 +200,6 @@
     <h3>Takes</h3>
     <p class="dim" id="noTakes">Tap the red record button to capture what you hear (guitar + loop, no click).</p>
     <ul id="takes"></ul>
-  </section>
-  <section id="diarySec" hidden>
-    <h3>If it stops by itself</h3>
-    <p class="dim small" id="diaryText"></p>
-    <button id="diaryCopy">Copy the full report</button>
   </section>
   <section>
     <h3>About</h3>
