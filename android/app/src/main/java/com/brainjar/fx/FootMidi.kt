@@ -40,7 +40,7 @@ class FootMidi(private val act: Activity, private val js: (String) -> Unit) {
         val LIKELY = Regex("chocolate|m-?vave|midi|foot|pedal|cube|airstep|blueboard|widi", RegexOption.IGNORE_CASE)
         const val PERM_REQUEST = 2
         const val MAX_SAVED = 4
-        const val RETRY_MS = 15000L
+        const val RETRY_MS = 1000L
         // Android lets an app open 64 Bluetooth MIDI connections, never gives back the failed ones, and throws an error at the
         // next. So the app looks for a remembered device's signal first, opens it only when it is there, and stops well before 64.
         const val MAX_FAILED = 40
