@@ -65,7 +65,8 @@ class MainActivity : Activity() {
         }
     }
     private val kbSamples by lazy { KbSamples(this) { i, ok -> web.post { web.evaluateJavascript("window.onKbLoaded && window.onKbLoaded($i, $ok)", null) } } }
-    private var wantAudio = false
+    @Volatile private var wantAudio = false
+    private val diary by lazy { Diary(this) }
     private lateinit var billing: Billing
     private lateinit var foot: FootMidi
     private lateinit var updater: Updater
@@ -105,12 +106,41 @@ class MainActivity : Activity() {
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
-        web = WebView(this)
+        diary.start()
+        this.loader = loader
+        web = makeWeb()
+        billing = Billing(this) { state ->
+            web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }
+        }
+        foot = FootMidi(this) { code -> web.post { web.evaluateJavascript(code, null) } }
+        updater = Updater(this) { o -> web.post { web.evaluateJavascript("window.onUpdate && window.onUpdate($o)", null) } }
+        showWeb()
+        foot.start()
+        (getSystemService(AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+    }
+
+    private lateinit var loader: WebViewAssetLoader
+    private fun showWeb() {
+        web.addJavascriptInterface(Bridge(), "NativeAudio")
+        setContentView(web)
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+    }
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makeWeb(): WebView {
+        val web = WebView(this)
         web.setBackgroundColor(0xFF07090C.toInt())
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
         web.webViewClient = object : WebViewClient() {
+            // Android ended the screen's own process (usually to free memory). Without this the whole app closes with it.
+            // The sound engine isn't part of it, so the guitar plays on while the screen is built again.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                diary.note(if (detail.didCrash()) "The screen crashed and was started again" else "The phone ran low on memory; the screen was started again")
+                (view.parent as? android.view.ViewGroup)?.removeView(view); view.destroy()
+                if (view === this@MainActivity.web) { this@MainActivity.web = makeWeb(); showWeb() }
+                return true
+            }
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
             // links to real websites (privacy policy, etc.) open in the phone's browser
@@ -132,17 +162,35 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        billing = Billing(this) { state ->
-            web.post { web.evaluateJavascript("window.onProChanged && window.onProChanged('$state')", null) }
-        }
-        foot = FootMidi(this) { code -> web.post { web.evaluateJavascript(code, null) } }
-        updater = Updater(this) { o -> web.post { web.evaluateJavascript("window.onUpdate && window.onUpdate($o)", null) } }
-        web.addJavascriptInterface(Bridge(), "NativeAudio")
-        setContentView(web)
-        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
-        foot.start()
-        (getSystemService(AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        return web
     }
+
+    // ---- once a second: is the sound still running and the guitar still arriving? If not, open them again
+    private val main = Handler(Looper.getMainLooper())
+    private val fixer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var onScreen = false
+    @Volatile private var fixing = false
+    private var fixes = 0; private var nextFix = 0L; private var healsSeen = 0
+    private val watch = object : Runnable { override fun run() {
+        if (!onScreen) return
+        main.postDelayed(this, 1000)
+        if (!wantAudio || fixing) return
+        val now = SystemClock.elapsedRealtime()
+        fixing = true
+        fixer.execute {
+            try {
+                val hl = NativeEngine.heals(); if (hl > healsSeen) diary.note("A broken value was cleared out of the effects"); healsSeen = hl
+                val h = NativeEngine.health()
+                if (h == 0) { if (fixes > 0 && now > nextFix + 60000) fixes = 0 }
+                else if (now >= nextFix && onScreen && wantAudio) {
+                    val ok = NativeEngine.reopen(externalInputId(), outputId())
+                    fixes++; nextFix = now + minOf(30000L, 2000L * fixes)     // slower and slower if it doesn't help
+                    if (fixes <= 3) diary.note(when (h) { 1 -> "The sound stopped"; 2 -> "The guitar input stopped"; 3 -> "Android closed the sound"; else -> "The sound was off" } + if (ok) " and was started again" else " and could not be started; trying again")
+                    if (!onScreen || !wantAudio) NativeEngine.stop()          // left meanwhile
+                }
+            } catch (e: Exception) { android.util.Log.w("BrainJarFX", "watch", e) } finally { fixing = false }
+        }
+    } }
 
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -204,9 +252,9 @@ class MainActivity : Activity() {
     override fun onDestroy() { if (::foot.isInitialized) foot.close(); super.onDestroy() }
 
     // stop audio when the app leaves the screen, resume when it comes back
-    override fun onStop() { super.onStop(); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
+    override fun onStop() { super.onStop(); onScreen = false; main.removeCallbacks(watch); if (wantAudio) NativeEngine.stop(); sensors?.unregisterListener(motion); if (::foot.isInitialized) foot.pause(); if (::updater.isInitialized && !picking) updater.stopped() }
     override fun onStart() {
-        super.onStart(); if (wantAudio) NativeEngine.start(externalInputId(), outputId())
+        super.onStart(); onScreen = true; main.removeCallbacks(watch); main.postDelayed(watch, 2000); if (wantAudio) NativeEngine.start(externalInputId(), outputId())
         accel?.let { sensors?.registerListener(motion, it, SensorManager.SENSOR_DELAY_UI) }
         if (::foot.isInitialized) foot.resume()
         if (::updater.isInitialized) updater.started()
@@ -243,6 +291,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNative() = true
         @JavascriptInterface fun version(): String =
             try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
+        // ---- after the screen had to be built again: the sound is still on, so the page skips its start screen
+        @JavascriptInterface fun running() = wantAudio
+        @JavascriptInterface fun diary(): String = this@MainActivity.diary.json()
+        @JavascriptInterface fun lastClose(): String = this@MainActivity.diary.lastClose.also { this@MainActivity.diary.lastClose = "" }
+        @JavascriptInterface fun copyText(t: String) { runOnUiThread { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Loboto-Tone", t)) } }
 
         // ---- updates (website version only; "" on Google Play)
         @JavascriptInterface fun updState(): String = updater.state()
@@ -311,7 +365,6 @@ class MainActivity : Activity() {
         }
         /** meters as JSON for the page's ~25 fps poll */
         @JavascriptInterface fun poll(): String {
-            NativeEngine.restartIfNeeded()
             val m = NativeEngine.meters()
             val states = arrayOf("empty", "rec", "play", "odub", "stop")
             return JSONObject().apply {

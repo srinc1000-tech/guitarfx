@@ -323,9 +323,27 @@ class Engine {
     updateParams();
   }
 
+  // tested on the bits, so no compiler setting can remove it
+  static inline bool finite(double v) { uint64_t b; std::memcpy(&b, &v, 8); return ((b >> 52) & 0x7ff) != 0x7ff; }
+  std::atomic<int> heals{0};
+  // One broken number (NaN) inside an echo, reverb or filter circulates for ever and mutes everything after it. Empty them all and go on.
+  void heal() {
+    for (Biquad* b : {&ocLp, &drHp, &drMid, &drLp, &ampHp, &ampInter, &ampInterHp, &toneB, &toneM, &toneT, &toneP, &dlLp, &dlHp, &revHp, &lvlBassLp, &lvlHighHp, &pc.aa1, &pc.aa2}) b->z1 = b->z2 = 0;
+    for (Biquad& b : cab) b.z1 = b.z2 = 0;
+    for (TubeStage* t : {&drStage, &ampStage1, &ampStage2}) t->xp = 0;
+    for (DelayLine* d : {&flLine, &chLine, &dlLine, &pc.line}) std::fill(d->buf.begin(), d->buf.end(), 0.f);
+    for (auto& c : rev.combs) { std::fill(c.buf.begin(), c.buf.end(), 0.f); c.filt = 0; }
+    for (auto& a : rev.aps) std::fill(a.buf.begin(), a.buf.end(), 0.f);
+    std::fill(pc.dbuf, pc.dbuf + PitchCorrector::N, 0.f); pc.corr = pc.corrT = 0; pc.win = pc.winT = 0.02 * fs; pc.ph = 0.25; pc.target = pc.midiIn = -1;
+    oc.reset(); wahIc1 = wahIc2 = wahEnv = 0; wahU = 0.5; swEf = swEs = 0; swG = 1; gEnv = 0; gGain = 1; gOpen = false;
+    sIn = tIn; sPre = tPre; sAmpVol = tAmpVol; sMaster = tMaster; dlCur = dlTarget; lvlRms = lvlBass = lvlHigh = 0;
+    inPeak = 0; outPeak = 0; clickEnv = 0;
+    heals.fetch_add(1);
+  }
+
   // ---- UI-thread API (lock-free)
   void setParam(int id, double v) {
-    if (id < 0 || id >= P_COUNT) return;
+    if (id < 0 || id >= P_COUNT || !finite(v)) return;   // a broken value would stay in the smoothing for good
     pending[id].store(v, std::memory_order_relaxed);
     paramVersion.fetch_add(1, std::memory_order_release);
   }
@@ -389,6 +407,7 @@ class Engine {
     double& Wwah = W[8]; double& Wfl = W[9]; double& Wpc = W[10]; double& Wsw = W[11]; double& Woc = W[12];
     const int bpb = (int)clampd((double)((int)p[P_beatsPerBar]), 1, 12);
 
+    bool sick = false;
     for (int i = 0; i < n; i++) {
       for (int k = 0; k < 13; k++) W[k] += (tgt[k] - W[k]) * wc;
       sIn += (tIn - sIn) * sm;
@@ -511,6 +530,7 @@ class Engine {
         x += wet * p[P_reverbMix] * Wreverb;
       }
       x *= sMaster;
+      if (!finite(x)) { x = 0; sick = true; }   // before it can get into a loop or a take
       const double live = x * Wmon;
 
       // looper
@@ -570,12 +590,13 @@ class Engine {
       // safety limiter
       const double ay = std::fabs(y);
       if (ay > 0.8) y = (y > 0 ? 1 : -1) * (0.8 + 0.2 * std::tanh((ay - 0.8) / 0.2));
-      if (!(y == y)) y = 0;
+      if (!finite(y)) { y = 0; sick = true; }
       if (ay > outPeak) outPeak = std::min(ay, 1.0);
       out[i] = (float)y;
     }
     tunerW.store(tunerWLocal, std::memory_order_release);
     st.endBlock();
+    if (sick) heal();
 
     meterCount += n;
     if (meterCount >= meterEvery) {

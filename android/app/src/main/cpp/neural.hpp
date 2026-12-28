@@ -22,12 +22,15 @@ class NeuralAmp {
       const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       cpu_ += (s * fs_ / B - cpu_) * 0.004;
       load.store((float)cpu_, std::memory_order_relaxed);
-      for (float& v : out_) if (!(std::fabs(v) < 1000.f)) v = 0;   // a broken model can't blow up the output
+      bool bad = false;
+      for (float& v : out_) if (!(std::fabs(v) < 1000.f)) { v = 0; bad = true; }   // a broken model can't blow up the output
+      sick_ = bad ? sick_ + 1 : 0; if (sick_ == 200) broken.store(true);           // and if it stays broken, the page loads it afresh
     }
     return y;
   }
   virtual bool canSlim() const = 0;
   std::atomic<float> load{0};           // share of one core, 1 = all of it
+  std::atomic<bool> broken{false};
   double modelRate = 48000;
   float gain = 1;                       // evens out the loudness of different captures
 
@@ -36,7 +39,7 @@ class NeuralAmp {
   virtual void run(float* in, float* out) = 0;
 
  private:
-  double fs_, cpu_ = 0; int k_ = 0;
+  double fs_, cpu_ = 0; int k_ = 0, sick_ = 0;
   float in_[B] = {0}, out_[B] = {0};
 };
 

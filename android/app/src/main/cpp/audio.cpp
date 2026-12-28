@@ -25,6 +25,16 @@ namespace {
 
 constexpr int kMaxFrames = 8192;
 
+int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// numbers too small to hear (fading echoes) are slow to calculate with: treat them as zero on the audio thread
+void flushTiny() {
+#if defined(__aarch64__)
+  uint64_t v; __asm__ __volatile__("mrs %0, fpcr" : "=r"(v)); v |= (1ull << 24); __asm__ __volatile__("msr fpcr, %0" : : "r"(v));
+#elif defined(__arm__)
+  uint32_t v; __asm__ __volatile__("vmrs %0, fpscr" : "=r"(v)); v |= (1u << 24); __asm__ __volatile__("vmsr fpscr, %0" : : "r"(v));
+#endif
+}
+
 // Phones pair a few fast cores with many slow ones and tend to park light audio work on the slow ones,
 // where a neural amp can take ten times as long.  Ask for the fast ones; harmless if refused.
 void preferFastCores() {
@@ -46,11 +56,13 @@ class Duplex : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
   float inBuf[kMaxFrames] = {0}, scratch[kMaxFrames] = {0};
   int drainCallbacks = 0;
   std::atomic<int> underruns{0};
+  std::atomic<int64_t> beatMs{0}, inMs{0};   // when the sound last ran, and when the guitar input last delivered
 
   std::atomic<int> tid{0};
   oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* data, int32_t n) override {
     const int me = gettid();
-    if (tid.load(std::memory_order_relaxed) != me) { tid = me; preferFastCores(); }
+    if (tid.load(std::memory_order_relaxed) != me) { tid = me; preferFastCores(); flushTiny(); }
+    const int64_t now = nowMs(); beatMs.store(now, std::memory_order_relaxed);
     float* o = static_cast<float*>(data);
     if (n > kMaxFrames) n = kMaxFrames;
     int got = 0;
@@ -67,6 +79,7 @@ class Duplex : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErr
       }
       auto r = in->read(inBuf, n, 0);
       got = r ? r.value() : 0;
+      if (got > 0) inMs.store(now, std::memory_order_relaxed);
     }
     if (got < n) { std::memset(inBuf + got, 0, sizeof(float) * (size_t)(n - got)); if (running) underruns++; }
     engine->process(inBuf, o, n);
@@ -173,6 +186,7 @@ bool openStreams() {
   if ((g.in && g.in->requestStart() != oboe::Result::OK) || g.out->requestStart() != oboe::Result::OK) {
     LOGE("start failed"); closeStreams(); return false;
   }
+  g.beatMs = g.inMs = nowMs();
   g.running = true;
   LOGI("running at %d Hz, burst %d, out buffer %d", sr, g.out->getFramesPerBurst(), g.out->getBufferSizeInFrames());
   return true;
@@ -250,6 +264,31 @@ JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_outputId(JNIEnv*, jclas
 JNIEXPORT void JNICALL Java_com_brainjar_fx_NativeEngine_stop(JNIEnv*, jclass) {
   std::lock_guard<std::mutex> lk(gLock);
   closeStreams();
+}
+
+// 0 fine, 1 the sound stopped, 2 the guitar input stopped delivering, 3 Android closed the stream, 4 not open
+JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_health(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (g.needsRestart) return 3;
+  if (!g.running) return 4;
+  const int64_t t = nowMs();
+  if (t - g.beatMs.load() > 1500) return 1;
+  if (g.in && t - g.inMs.load() > 2500) return 2;
+  return 0;
+}
+
+// close and open again (loops, songs and knobs stay)
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_reopen(JNIEnv*, jclass, jint inputId, jint outputId) {
+  std::lock_guard<std::mutex> lk(gLock);
+  closeStreams(); gInId = inputId; gOutId = outputId;
+  const bool ok = openStreams();
+  if (ok && !gWorkerRun) { gWorkerRun = true; gWorker = std::thread(workerLoop); }
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_heals(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return g.engine ? g.engine->heals.load() : 0;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_restartIfNeeded(JNIEnv*, jclass) {
@@ -484,7 +523,7 @@ JNIEXPORT jstring JNICALL Java_com_brainjar_fx_NativeEngine_namLoad(JNIEnv* env,
 JNIEXPORT jfloatArray JNICALL Java_com_brainjar_fx_NativeEngine_namInfo(JNIEnv* env, jclass) {
   std::lock_guard<std::mutex> lk(gLock);
   float v[4] = {0, 0, 0, 0};
-  if (g.engine && g.engine->neural()) { auto* n = g.engine->neural(); v[0] = 1; v[1] = n->load.load() * 100; v[2] = n->canSlim() ? 1.f : 0.f; v[3] = (float)n->modelRate; }
+  if (g.engine && g.engine->neural()) { auto* n = g.engine->neural(); v[0] = n->broken.load() ? 0.f : 1.f; v[1] = n->load.load() * 100; v[2] = n->canSlim() ? 1.f : 0.f; v[3] = (float)n->modelRate; }
   jfloatArray a = env->NewFloatArray(4); env->SetFloatArrayRegion(a, 0, 4, v); return a;
 }
 

@@ -548,6 +548,19 @@ function setupUpdates() {
     if (safe !== last) NativeAudio.updSafe(last = safe);
   }, 500);
 }
+// ------------------------------------------------------------------ why it stopped (Android app)
+if (window.NativeAudio && NativeAudio.diary) {
+  const read = () => { try { return JSON.parse(NativeAudio.diary()); } catch { return []; } };
+  const show = () => {
+    const l = read(); $('diarySec').hidden = false; $('diaryCopy').hidden = !l.length;
+    $('diaryText').textContent = l.length ? l.slice(-4).reverse().map((x) => `${x.when}: ${x.text}.`).join('\n') : 'Nothing has gone wrong so far. If the app or the sound stops, the reason is noted here.';
+  };
+  $('diaryText').style.whiteSpace = 'pre-line'; show(); setInterval(() => { if ($('drawer').classList.contains('open')) show(); }, 3000);
+  $('diaryCopy').addEventListener('click', () => {
+    NativeAudio.copyText(`Loboto-Tone ${NativeAudio.version()}\n${navigator.userAgent}\n` + read().map((x) => `${x.when} ${x.text}${x.detail ? '\n' + x.detail : ''}`).join('\n\n')); toast('Report copied', 2500);
+  });
+  const c = NativeAudio.lastClose(); if (c) setTimeout(() => toast(`Loboto-Tone closed by itself last time: ${c}. The settings menu has a report`, 7000), 1500);
+}
 let verTaps = 0, verT = 0;
 function versionTap() { // 7 quick taps on the version line = developer unlock on this device
   const now = performance.now(); verTaps = now - verT < 800 ? verTaps + 1 : 1; verT = now;
@@ -1393,3 +1406,4 @@ function init() {
   }
 }
 init();
+if (NATIVE && NativeAudio.running && NativeAudio.running()) startAudio();   // the screen was rebuilt while playing

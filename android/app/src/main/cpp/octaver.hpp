@@ -22,7 +22,7 @@ class Octaver {
       cr[n] = r * std::cos(w); ci[n] = r * std::sin(w); g[n] = (1 - r) * 2; re[n] = 0; im[n] = 0; s[n] = 1;
     }
   }
-  void reset() { for (int n = 0; n < OC_N; n++) { re[n] = 0; im[n] = 0; s[n] = 1; } dn0 = dn1 = up0 = up1 = 0; cnt = 0; }
+  void reset() { for (int n = 0; n < OC_N; n++) { re[n] = 0; im[n] = 0; s[n] = 1; } dn0 = dn1 = up0 = up1 = 0; cnt = 0; for (Biquad* b : {&a1, &a2, &i1[0], &i1[1], &i2[0], &i2[1]}) b->z1 = b->z2 = 0; }
   // writes the octave-down and octave-up signals for this sample
   void process(double x) {
     const double v = a2.process(a1.process(x));

@@ -14,8 +14,10 @@ const refresh = () => { try { list = JSON.parse(NativeAudio.namList()); } catch 
 function load(force) {
   if (!ctx || (!force && state)) return;
   // if the app died while reading a file, don't try that file again by itself
-  if (!force && cur && store.get('gfx.namTrying', null) === cur) { cur = ''; store.set('gfx.nam', ''); toast('That capture could not be loaded, so the built-in one is on', 4000); }
-  store.set('gfx.namTrying', cur); state = 1; NativeAudio.namLoad(cur, light); label(); render();
+  // (twice in a row, because being closed at that moment is usually not the file's fault)
+  const tries = store.get('gfx.namTrying', null) === cur ? store.get('gfx.namTries', 1) : 0;
+  if (!force && cur && tries >= 2) { cur = ''; store.set('gfx.nam', ''); toast('That capture could not be loaded, so the built-in one is on', 4000); }
+  store.set('gfx.namTrying', cur); store.set('gfx.namTries', cur && !force ? tries + 1 : 1); state = 1; NativeAudio.namLoad(cur, light); label(); render();
 }
 function select(name) {
   if (name !== '' && !isPro()) name = '';

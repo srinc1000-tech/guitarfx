@@ -10,6 +10,11 @@ object NativeEngine {
     @JvmStatic external fun hasInput(): Boolean
     @JvmStatic external fun stop()
     @JvmStatic external fun restartIfNeeded(): Boolean
+    /** 0 fine, 1 the sound stopped, 2 the guitar input stopped delivering, 3 Android closed the stream, 4 not open */
+    @JvmStatic external fun health(): Int
+    @JvmStatic external fun reopen(inputId: Int, outputId: Int): Boolean
+    /** how often the effects were emptied after a broken value */
+    @JvmStatic external fun heals(): Int
     @JvmStatic external fun setParam(key: String, value: Double)
     @JvmStatic external fun command(cmd: Int)
     /** see audio.cpp for the layout */
