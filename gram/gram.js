@@ -7,7 +7,7 @@
   const NATIVE = window.GramApp || null;
   const BASE = NATIVE ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : '../screensaver/';
   const BUILTIN = 'screensaver.mp4';
-  const MAX = 200e6;      // most it keeps on the device
+  const MAX = 400e6;      // most it keeps on the device; less when the device is short of space
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private */ } } };
   const box = () => caches.open('gfx-savers');   // on the website this is shared with Loboto-Tone, so nothing downloads twice
   const SPEEDS = [[1, 'normal'], [0.75, 'slow'], [0.5, 'slower']];   // the videos have 24 pictures a second, so below half it would stutter
@@ -77,14 +77,21 @@
   }, 3000);
 
   // ---- new videos
+  async function space(all) {   // the videos already here plus most of what is still free
+    try {
+      const e = await navigator.storage.estimate(), here = all.reduce((n, v) => n + (have.includes(v.file) ? v.size : 0), 0);
+      return e.quota > 0 ? Math.min(MAX, here + Math.max(0, e.quota - e.usage) * 0.8) : MAX;
+    } catch { return MAX; }
+  }
   async function look() {
     if (busy || !window.caches || performance.now() - checked < 600000) return;
     if (navigator.connection && navigator.connection.saveData) return;   // the phone's Data Saver is on
     busy = true;
     try {
       const r = await fetch(BASE + 'list.json', { cache: 'no-cache' }); if (!r.ok) return;
-      let room = MAX;
-      const want = (await r.json()).videos.filter((v) => /^[\w-]+\.mp4$/.test(v.file) && v.size > 0 && (room -= v.size) >= 0);
+      const all = (await r.json()).videos;
+      let room = await space(all);
+      const want = all.filter((v) => /^[\w-]+\.mp4$/.test(v.file) && v.size > 0 && (room -= v.size) >= 0);
       const names = want.map((v) => v.file), b = await box();
       for (const n of have.filter((n) => !names.includes(n) && n !== name)) await b.delete('/savers/' + n);   // taken off the list
       have = names.filter((n) => have.includes(n)); saveHave();
@@ -100,7 +107,7 @@
         getting--; paint();
       }
       if (ok) checked = performance.now();
-    } catch { /* offline: what is here keeps playing */ } finally { busy = false; getting = 0; paint(); }
+    } catch (e) { if (e && e.name === 'QuotaExceededError') checked = performance.now(); /* full: no new try for 10 minutes. Offline: what is here keeps playing */ } finally { busy = false; getting = 0; paint(); }
   }
   setInterval(look, 60000);
 

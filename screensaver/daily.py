@@ -8,7 +8,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIST, LOG = os.path.join(HERE, 'list.json'), os.path.join(HERE, 'daily-log.json')
-KEEP = 195e6          # phones keep 200 MB, so stay just under it
+KEEP = 395e6          # phones keep 400 MB, so stay just under it
 W, H, FPS = 640, 360, 12
 
 

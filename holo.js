@@ -457,7 +457,7 @@ const Holo = (() => {
   // looks for ones it doesn't have, keeps them on the device, and plays them ahead of the built-in video.
   // Two video players take turns: the next video loads unseen and fades in over the last picture of the one before.
   let zoo = null, zooBox = null, zooPair = [], zooOn = false, zooSince = 0;
-  const NEWV = { base: window.NativeAudio ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : 'screensaver/', have: [], at: 0, name: '', busy: false, checked: -1e9, max: 200e6 };
+  const NEWV = { base: window.NativeAudio ? 'https://srinc1000-tech.github.io/guitarfx/screensaver/' : 'screensaver/', have: [], at: 0, name: '', busy: false, checked: -1e9, max: 400e6 };
   try { NEWV.have = (JSON.parse(localStorage.getItem('gfx.savers')) || []).filter((n) => typeof n === 'string'); } catch { /* none yet */ }
   const saveHave = () => { try { localStorage.setItem('gfx.savers', JSON.stringify(NEWV.have)); } catch { /* full */ } };
   const saverCache = () => caches.open('gfx-savers');
@@ -483,14 +483,21 @@ const Holo = (() => {
     unload(zoo); zoo.zurl = url; zoo.loop = !NEWV.have.length; zoo.src = src;
     if (zooOn) { const p = zoo.play(); if (p && p.catch) p.catch(() => {}); }
   }
+  async function saverSpace(all) {   // the videos already here plus most of what is still free
+    try {
+      const e = await navigator.storage.estimate(), here = all.reduce((n, v) => n + (NEWV.have.includes(v.file) ? v.size : 0), 0);
+      return e.quota > 0 ? Math.min(NEWV.max, here + Math.max(0, e.quota - e.usage) * 0.8) : NEWV.max;
+    } catch { return NEWV.max; }
+  }
   async function fetchSavers() {
     if (NEWV.busy || !window.caches || performance.now() - NEWV.checked < 600000) return;
     const c = navigator.connection; if (c && c.saveData) return;   // any connection will do, unless the phone's Data Saver is on
     NEWV.busy = true;
     try {
       const r = await fetch(NEWV.base + 'list.json', { cache: 'no-cache' }); if (!r.ok) return;
-      let room = NEWV.max;
-      const want = (await r.json()).videos.filter((v) => /^[\w-]+\.mp4$/.test(v.file) && v.size > 0 && (room -= v.size) >= 0);
+      const all = (await r.json()).videos;
+      let room = await saverSpace(all);
+      const want = all.filter((v) => /^[\w-]+\.mp4$/.test(v.file) && v.size > 0 && (room -= v.size) >= 0);
       const box = await saverCache(), names = want.map((v) => v.file);
       for (const n of NEWV.have.filter((n) => !names.includes(n))) await box.delete('/savers/' + n);   // taken off the list
       NEWV.have = NEWV.have.filter((n) => names.includes(n)); saveHave();
@@ -505,7 +512,7 @@ const Holo = (() => {
         if (zoo) { zoo.loop = false; if (newest) await playSaver(0); else NEWV.at = NEWV.name ? NEWV.have.indexOf(NEWV.name) : NEWV.have.length; }
       }
       NEWV.checked = performance.now();
-    } catch { /* offline: the videos already here keep playing */ } finally { NEWV.busy = false; }
+    } catch (e) { if (e && e.name === 'QuotaExceededError') NEWV.checked = performance.now(); /* full: no new try for 10 minutes. Offline: the videos already here keep playing */ } finally { NEWV.busy = false; }
   }
   function ensureZoo() {
     if (zoo || !wrap) return;
