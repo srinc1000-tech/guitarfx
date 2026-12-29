@@ -1,6 +1,11 @@
 {
   "videos": [
     {
+      "file": "polar-bear.mp4",
+      "size": 6090654,
+      "added": "2026-12-28"
+    },
+    {
       "file": "lion.mp4",
       "size": 4655572,
       "added": "2026-12-28"
