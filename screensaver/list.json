@@ -1,6 +1,11 @@
 {
   "videos": [
     {
+      "file": "lion.mp4",
+      "size": 4655572,
+      "added": "2026-12-28"
+    },
+    {
       "file": "wild-animals-3-long.mp4",
       "size": 28578438,
       "added": "2026-12-28"
