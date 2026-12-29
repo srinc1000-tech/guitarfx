@@ -199,31 +199,21 @@ const JAR_SVG = `<svg class="jarart" viewBox="0 0 140 160" aria-hidden="true">
   <rect x="80" y="141" width="30" height="8" rx="2" fill="#0b0f11"/>
 </svg>`;
 
-// Digital Bismuth Fuzz input module art: an isometric hopper crystal with stepped spiral faces
-const CRYSTAL_SVG = (() => {
-  const face = (pts, n, cols, cls) => { // nested, shrinking copies of a parallelogram face = hopper steps
-    const [a, b, c, d] = pts, cx = (a[0] + c[0]) / 2, cy = (a[1] + c[1]) / 2;
-    let out = '';
-    for (let i = 0; i < n; i++) {
-      const k = 1 - i / (n + 0.6), P = (p) => `${(cx + (p[0] - cx) * k).toFixed(1)},${(cy + (p[1] - cy) * k).toFixed(1)}`;
-      out += `<polygon class="${cls}" points="${P(a)} ${P(b)} ${P(c)} ${P(d)}" fill="${cols[i % cols.length]}" stroke="#1a1024" stroke-width="0.8"/>`;
-    }
-    return out;
-  };
-  const top = [[70, 18], [118, 42], [70, 66], [22, 42]], left = [[22, 42], [70, 66], [70, 128], [22, 104]], right = [[70, 66], [118, 42], [118, 104], [70, 128]];
-  return `<svg class="crystalart" viewBox="0 0 140 160" aria-hidden="true">
-  <defs><linearGradient id="bisgold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9b0"/><stop offset="1" stop-color="#c9963f"/></linearGradient></defs>
-  <g class="cglow">
-  ${face(top, 6, ['url(#bisgold)', '#d58bff', '#8f7bff', '#5fb4ff', '#9b6bff', '#ffd58a'], 'ct')}
-  ${face(left, 6, ['#e7c27a', '#b46cff', '#6f8dff', '#43c9ff', '#7d5cff', '#3a2a66'], 'cl')}
-  ${face(right, 6, ['#f0d08a', '#ff8fd4', '#a879ff', '#5aa8ff', '#47e0d0', '#2c2350'], 'cr')}
-  </g>
-  <g class="glint" fill="#fff"><path d="M101 40 l2 -7 l2 7 l7 2 l-7 2 l-2 7 l-2 -7 l-7 -2z"/></g>
-  <rect x="20" y="136" width="100" height="18" rx="2" fill="#1d1628"/>
-  <circle cx="40" cy="145" r="3" fill="#ffd58a"/><circle cx="52" cy="145" r="3" fill="#c792ff"/><circle cx="64" cy="145" r="3" fill="#6fc8ff"/>
-  <rect x="80" y="141" width="30" height="8" rx="1" fill="#0b0810"/>
-</svg>`;
-})();
+// Digital Bismuth Fuzz input module art: the turning crystal (the owner's own video) on a small stand. Black drops out over the pedal.
+const CRYSTAL_ART = `<div class="crystalart" aria-hidden="true">
+  <video muted playsinline loop preload="none" poster="bismuth.jpg" disableremoteplayback tabindex="-1"></video>
+  <svg viewBox="0 0 140 24"><rect x="20" y="2" width="100" height="18" rx="2" fill="#1d1628"/>
+  <circle cx="40" cy="11" r="3" fill="#ffd58a"/><circle cx="52" cy="11" r="3" fill="#c792ff"/><circle cx="64" cy="11" r="3" fill="#6fc8ff"/>
+  <rect x="80" y="7" width="30" height="8" rx="1" fill="#0b0810"/></svg>
+</div>`;
+// it only turns while it can be seen
+function crystalTurn() {
+  const v = document.querySelector('.crystalart video'); if (!v) return;
+  v.muted = true;
+  const r = v.getBoundingClientRect(), on = !document.hidden && theme === 'bismuth' && r.width > 0 && r.right > 0 && r.left < innerWidth && !(typeof Holo !== 'undefined' && Holo.showing) && !$('drawer').classList.contains('open') && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (on) { if (!v.getAttribute('src')) v.src = 'bismuth.mp4'; if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
+}
+setInterval(crystalTurn, 700);
 
 // wah treadle: shows where the wah is, and dragging it rocks the pedal (switches to Foot mode)
 function makeTreadle() {
@@ -302,7 +292,7 @@ function buildBoard() {
     m.$ = { name: head.querySelector('.pname'), sub: head.querySelector('.psub') };
     if (isAmp) { host.appendChild(head); host.appendChild(el('div', 'tubes', '<i></i><i></i><i></i><i></i>')); p.appendChild(host); }
     else p.appendChild(head);
-    if (m.art === 'jar') { p.appendChild(el('div', '', JAR_SVG).firstElementChild); p.appendChild(el('div', '', CRYSTAL_SVG).firstElementChild); }
+    if (m.art === 'jar') { p.appendChild(el('div', '', JAR_SVG).firstElementChild); p.appendChild(el('div', '', CRYSTAL_ART).firstElementChild); }
     if (m.art === 'cone') p.appendChild(el('div', 'cone', '<i></i>'));
     if (m.art === 'treadle') p.appendChild(makeTreadle());
     if (m.art === 'notescreen') p.appendChild(el('div', 'notescreen', '<b class="nnote">–</b><div class="nbar"><i></i></div><span class="nhint">sing a note</span>'));
@@ -623,7 +613,7 @@ function footIn(ev) {
   // any footswitch press flashes the hologram caption (releases of momentary switches don't count)
   if (!(ev.kind === 'cc' && ev.val === 0) && typeof Holo !== 'undefined') {
     const now = performance.now();
-    if (now - (footLast['holo'] || 0) > 90) { footLast['holo'] = now; Holo.flash(Holo.S.footCap == null ? 'Damn It Jim!' : Holo.S.footCap, 3000); }
+    if (now - (footLast['holo'] || 0) > 90) { footLast['holo'] = now; Holo.flash(Holo.S.footCap == null ? 'Total cranium destruction' : Holo.S.footCap, 3000); }
   }
   const a = footMap[ev.key];
   if (!a) return;
@@ -1357,7 +1347,7 @@ function init() {
   $('hZoo').value = String(hs.zooAfter ?? 60);
   $('hZoo').addEventListener('change', (e) => { hs.zooAfter = +e.target.value; Holo.save(); if (hs.zooAfter > 0) Holo.ensureZoo(); });
   if ((hs.zooAfter ?? 60) > 0) setTimeout(() => Holo.ensureZoo(), 4000);   // load the animals in the background, paused
-  $('hFootCap').value = hs.footCap == null ? 'Damn It Jim!' : hs.footCap;
+  $('hFootCap').value = hs.footCap == null ? 'Total cranium destruction' : hs.footCap;
   $('hFootCap').addEventListener('input', (e) => { hs.footCap = e.target.value; Holo.save(); });
   $('hCapOn').checked = hs.showCaption; applyTheme(theme);
   $('hCapOn').addEventListener('change', (e) => { hs.showCaption = e.target.checked; Holo.save(); });

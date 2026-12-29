@@ -5,10 +5,11 @@
 'use strict';
 
 const Holo = (() => {
-  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, footCap: 'Damn It Jim!', zooAfter: 60 };
+  const S = { v: 3, auto: true, mirror: false, flip: true, size: 1, spin: 0.5, react: 0.7, caption: 'Loboto-Tone', caption2: 'Digital Bismuth Fuzz', showCaption: true, footCap: 'Total cranium destruction', zooAfter: 60 };
   let mode = 'brain'; // 'brain' (Spaux Brain theme) or 'bismuth' (Digital Bismuth Fuzz theme)
   Object.assign(S, (() => { try { return JSON.parse(localStorage.getItem('gfx.holo') || '{}'); } catch { return {}; } })());
   // a 45° reflector flips the image once, so the screen shows it inverted (vertical flip only)
+  if (S.footCap === 'Damn It Jim!') S.footCap = 'Total cranium destruction';   // the old default, saved along with other settings
   S.auto = true; // face down always shows the hologram (the on/off setting was removed)
   if (S.v !== 3) { S.v = 3; S.flip = true; S.mirror = false; try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} }
   const save = () => { try { localStorage.setItem('gfx.holo', JSON.stringify(S)); } catch {} };
@@ -114,10 +115,10 @@ const Holo = (() => {
     let dh = b[0] - a[0]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
     return [(a[0] + dh * f + 360) % 360, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   }
-  // Bismuth crystal clip (made by the app's owner with Google Gemini, cleaned onto black, looped by rocking).
+  // Bismuth crystal clip (made by the app's owner; one full turn, its last seconds eased to meet the first frame).
   const vid = document.createElement('video');
   vid.muted = true; vid.defaultMuted = true; vid.loop = true; vid.playsInline = true; vid.preload = 'auto';
-  vid.setAttribute('muted', ''); vid.setAttribute('playsinline', ''); vid.src = 'crystal.mp4';
+  vid.setAttribute('muted', ''); vid.setAttribute('playsinline', ''); vid.src = 'bismuth.mp4';
   vid.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
   if (document.body) document.body.appendChild(vid); else document.addEventListener('DOMContentLoaded', () => document.body.appendChild(vid));
   let vidOK = false; vid.addEventListener('loadeddata', () => { vidOK = true; });
@@ -131,7 +132,7 @@ const Holo = (() => {
   function drawCrystal(g, W, H, t, alpha, boxW, boxH, cy) {
     if (alpha <= 0.002) return false;
     if (!vidOK || vid.readyState < 2) return false;
-    const vw = vid.videoWidth || 600, vh = vid.videoHeight || 356;
+    const vw = vid.videoWidth || 488, vh = vid.videoHeight || 464;
     const pulse = 1 + 0.05 * bass * S.react + 0.03 * level;
     let h = boxH * 0.97 * S.size * pulse, w = vw * h / vh;
     if (w > boxW * 0.98) { h *= boxW * 0.98 / w; w = boxW * 0.98; }
@@ -141,13 +142,13 @@ const Holo = (() => {
     // coloured glow from a small blurred copy
     if (CANVAS_FILTER) {
       try { glowCx.clearRect(0, 0, 200, 119); glowCx.filter = 'blur(7px)'; glowCx.drawImage(vid, 0, 0, 200, 119); glowCx.filter = 'none'; } catch {}
-      g.globalAlpha = alpha * (0.45 + 0.55 * level);
+      g.globalAlpha = alpha * (0.22 + 0.3 * level);
       g.drawImage(glowCv, x - w * 0.06, y - h * 0.06, w * 1.12, h * 1.12);
     }
     g.globalAlpha = alpha;
     g.drawImage(vid, x, y, w, h);
     // louder playing -> the metal catches more light
-    if (level > 0.02) { g.globalAlpha = alpha * Math.min(0.7, level * 0.8 * (0.4 + S.react)); g.drawImage(vid, x, y, w, h); }
+    if (level > 0.02) { g.globalAlpha = alpha * Math.min(0.22, level * 0.3 * (0.4 + S.react)); g.drawImage(vid, x, y, w, h); }
     // picked notes -> star glints on the rims
     for (const pu of pulses) {
       const k = 1 - pu.t / 1.2; if (k <= 0) continue;
