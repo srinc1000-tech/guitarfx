@@ -379,6 +379,7 @@ class DrumKit {
   }
 }
 
+const ST_MAX_EV = 8192;   // key presses and releases in one take
 // Swung position of 16th step k, in steps.  mode 0 = 16th swing, 1 = 8th swing (shuffle).
 function swungStep(k, swing, mode) {
   if (swing <= 0) return k;
@@ -395,6 +396,7 @@ class Studio {
     this.buf = new Array(ST_TRACKS).fill(null); this.len = new Array(ST_TRACKS).fill(0);
     this.undo = null; this.undoT = -1; this.undoA = 0; this.undoB = 0; this.undoLen = 0;
     this.state = 0; this.pos = 0; this.startPos = 0;
+    this.ev = []; this.take = null;                             // keys played during a take: [sample, note (-1 = all off), velocity, sound]
     this.recT = -1; this.recStart = 0; this.recA = -1; this.recB = 0; this.recOldLen = 0;
     this.g = new Array(ST_TRACKS).fill(0); this.tg = new Array(ST_TRACKS).fill(0);
     this.drG = 0; this.drT = 0; this.sm = coef(0.02, fs);
@@ -416,6 +418,7 @@ class Studio {
     this.loop = !!p.stLoop; this.mute = p.stMute | 0; this.solo = p.stSolo | 0; this.arm = clamp(p.stArm | 0, 0, ST_TRACKS - 1);
     this.drOn = !!p.drOn;
     const v = [p.stVol0, p.stVol1, p.stVol2, p.stVol3, p.stVol4, p.stVol5, p.stVol6, p.stVol7];
+    this.vols = v;
     for (let t = 0; t < ST_TRACKS; t++) {
       const on = !((this.mute >> t) & 1) && (!this.solo || ((this.solo >> t) & 1));
       this.tg[t] = on ? v[t] / 32768 : 0;
@@ -442,6 +445,7 @@ class Studio {
     this.nArr = Math.min(n, DR_MAXBARS); this.arr.fill(255); this.arr.set(arr.subarray(0, this.nArr));
   }
   hasTrack(t) { return !!this.buf[t]; }
+  logNote(n, vel, sound) { if (this.state === 2 && this.ev.length < ST_MAX_EV) this.ev.push([this.pos - this.L, n, vel, sound]); }
   alloc(t) {   // C++: done on the UI thread before the record command is queued
     if (!this.buf[t]) this.buf[t] = new Int16Array(this.maxLen);
     if (!this.undo) this.undo = new Int16Array(this.maxLen);
@@ -458,7 +462,7 @@ class Studio {
       if (s === 2) { this.finishTake(); this.state = 1; return; }
       const t = this.arm;
       if (!this.buf[t] || !this.undo) return;
-      this.recT = t; this.recA = -1; this.recB = 0; this.recOldLen = this.len[t];
+      this.ev = []; this.recT = t; this.recA = -1; this.recB = 0; this.recOldLen = this.len[t];
       if (this.undoT === t || this.undoT >= 0) this.undoT = -1;   // the undo buffer gets reused
       if (s === 0) {
         this.startPos = this.pos; this.recStart = this.pos;
@@ -486,6 +490,7 @@ class Studio {
         B[idx] = q16(B[idx] / 32768 * (1 - gm) + U[idx] / 32768 * gm);
       }
       this.undoT = t; this.undoA = this.recA; this.undoB = this.recB; this.undoLen = this.recOldLen;
+      this.take = { t, a: this.recA, b: this.recB, ev: this.ev };
       if (this.recB > this.len[t]) this.len[t] = this.recB;
       this.dirty |= 1 << t;
     }
@@ -553,18 +558,48 @@ class Studio {
     }
     return s;
   }
+  // Play noted-down keys again onto a track.  regions: [{ a, b, vol, ev: [[sample, note, velocity, sound], ...] }]; one undo step for all
+  // keep: part of the take just recorded, so Undo takes back both together
+  playKeys(t, regions, inst, keep = false) {
+    const B = this.buf[t]; if (!B || this.state === 2 || !regions.length) return false;
+    if (!this.undo) this.undo = new Int16Array(this.maxLen);
+    let A = this.maxLen, Z = 0;
+    for (const r of regions) { A = Math.min(A, Math.max(0, r.a)); Z = Math.max(Z, Math.min(this.maxLen, r.b)); }
+    if (Z <= A) return false;
+    let oldLen = this.len[t], len = oldLen;
+    if (keep && this.undoT === t) {
+      const a = this.undoA, b = this.undoB; oldLen = this.undoLen;
+      if (A < a) this.undo.set(B.subarray(A, a), A); else A = a;
+      if (Z > b) this.undo.set(B.subarray(b, Z), b); else Z = b;
+    } else this.undo.set(B.subarray(A, Z), A);
+    for (const r of regions) {
+      const kb = new Sampler(this.fs), a = Math.max(0, r.a), b = Math.min(this.maxLen, r.b), f = Math.min(this.fadeN, (b - a) >> 1);
+      kb.inst = inst; let k = 0;
+      for (let i = r.ev.length ? Math.min(a, r.ev[0][0]) : a; i < b; i++) {
+        while (k < r.ev.length && r.ev[k][0] <= i) { const e = r.ev[k++]; kb.setSound(e[3]); if (e[1] < 0) kb.allOff(); else kb.note(e[1], e[2]); }
+        const y = kb.process() * r.vol; if (i < a) continue;
+        const g = Math.min(1, (i - a) / f, (b - i) / f), o = this.undo[i] / 32768;
+        B[i] = q16(g < 1 ? o * (1 - g) + y * g : y);
+      }
+    }
+    if (Z > len) this.len[t] = Z;
+    this.undoT = t; this.undoA = A; this.undoB = Z; this.undoLen = oldLen; this.dirty |= 1 << t;
+    return true;
+  }
   // offline mixdown: a second studio shares the tracks and drum data and plays the song once
-  render() {
+  // only: one track alone (0..7) or the drums alone (8), at the level it has in the mix
+  render(only = -1) {
     const r = new Studio(this.fs);
     r.kit.bank = this.kit.bank;
     r.buf = this.buf; r.len = this.len.slice(); r.pat = this.pat; r.arr = this.arr; r.nArr = this.nArr;
     for (const k of ['stepLen', 'barLen', 'spb', 'songEnd', 'swing', 'swingMode', 'drOn', 'mute', 'solo', 'drT']) r[k] = this[k];
-    r.tg = this.tg.slice(); r.g = this.tg.slice(); r.drG = r.drT; r.aud = 0; r.loop = false; r.L = 0;
+    r.tg = this.tg.slice(); r.g = this.tg.slice(); if (only >= 0) { r.mute = 0; r.solo = 0; for (let t = 0; t < ST_TRACKS; t++) r.tg[t] = r.g[t] = t === only ? this.vols[t] / 32768 : 0; r.drOn = only === ST_TRACKS && this.drOn; r.drT = r.drOn ? this.drT : 0; }
+    r.drG = r.drT; r.aud = 0; r.loop = false; r.L = 0;
     r.state = 1; r.pos = 0; r.startPos = 0; r.needSync = true;
     const n = Math.floor(this.songEnd) + Math.floor(2 * this.fs), out = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       let y = r.tick(0); const ay = Math.abs(y);
-      if (ay > 0.8) y = Math.sign(y) * (0.8 + 0.2 * Math.tanh((ay - 0.8) / 0.2));
+      if (ay > 0.8 && only < 0) y = Math.sign(y) * (0.8 + 0.2 * Math.tanh((ay - 0.8) / 0.2));
       out[i] = y;
     }
     return out;
@@ -971,7 +1006,7 @@ class GuitarEngineCore {
       case 'studio': this.studioMsg(msg); break;
       case 'drumLoad': this.st.kit.load(msg.data, msg.sr, msg.notes); break;
       case 'kbLoad': this.kb.load(msg.i | 0, msg.data, msg.sr, msg.notes); this.post({ type: 'kbLoaded', i: msg.i }); break;
-      case 'kb': if (msg.all) this.kb.allOff(); else this.kb.note(msg.note | 0, msg.vel | 0); break;
+      case 'kb': if (this.p.recSrc) this.st.logNote(msg.all ? -1 : msg.note | 0, msg.all ? 0 : msg.vel | 0, this.kb.sound); if (msg.all) this.kb.allOff(); else this.kb.note(msg.note | 0, msg.vel | 0); break;
     }
   }
 
@@ -989,7 +1024,9 @@ class GuitarEngineCore {
         st.dirty = 0; break;
       }
       case 'load': st.load(m.tracks, m.sr); this.post({ type: 'stLoaded', id: m.id }); break;
-      case 'export': { const d = st.render(); this.post({ type: 'stExport', id: m.id, data: d }, [d.buffer]); break; }
+      case 'notes': this.post({ type: 'stNotes', id: m.id, take: st.take }); break;
+      case 'playKeys': this.post({ type: 'stPlayed', id: m.id, ok: st.playKeys(m.t, m.regions, this.kb.inst, m.keep) }); break;
+      case 'export': { const d = st.render(m.only == null ? -1 : m.only); this.post({ type: 'stExport', id: m.id, data: d }, [d.buffer]); break; }
     }
   }
 

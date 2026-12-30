@@ -15,6 +15,9 @@
 
 namespace gfx {
 
+constexpr int ST_MAX_EV = 8192;   // key presses and releases in one take
+struct KeyEv { int w, n, v, s; };  // sample, note (-1 = all off), velocity, sound
+struct KeyRegion { int a, b; double vol; std::vector<KeyEv> ev; };
 constexpr int ST_TRACKS = 8, DR_INST = 8, DR_STEPS = 16, DR_PATS = 4, DR_MAXBARS = 512, PEAK_BLOCK = 1024;
 constexpr double ST_MAX_SEC = 300;
 static const char* PEAK_ALPH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -194,7 +197,7 @@ class Studio {
     loop = loopP; mute = muteP; solo = soloP; drOn = drOnP != 0;
     for (int t = 0; t < ST_TRACKS; t++) {
       const bool on = !((mute >> t) & 1) && (!solo || ((solo >> t) & 1));
-      tg[t] = on ? v8[t] / 32768 : 0;
+      tg[t] = on ? v8[t] / 32768 : 0; vols[t] = v8[t];
     }
     drT = (drOn || aud) ? drVol : 0;
   }
@@ -265,6 +268,7 @@ class Studio {
     return out;
   }
 
+  void logNote(int n, int vel, int sound) { if (state == 2 && evN < ST_MAX_EV) evs[evN++] = KeyEv{(int)(pos - L), n, vel, sound}; }
   bool jamming() const { return aud == DR_JAM && state == 1; }
   void jamRestart() { if (jamming()) { pos = 0; needSync = true; } }
   void jamSnap() {   // the looper is at its start: put the beat on the nearest bar line
@@ -356,21 +360,64 @@ class Studio {
     if (old) { waitCallbacks(); std::free(old); }
   }
   void resetAfterLoad() { undoT.store(-1); dirty.store(0); post(ST_SEEK, 0); }
-  // offline mixdown of the whole song plus a 2 s tail
-  std::vector<float> render() const {
+  // the keys played during the last take
+  std::string takeNotes() const {
+    const int t = takeT.load(std::memory_order_acquire);
+    if (t < 0) return "null";
+    std::string o = "{\"t\":" + std::to_string(t) + ",\"a\":" + std::to_string(takeA) + ",\"b\":" + std::to_string(takeB) + ",\"ev\":[";
+    for (int i = 0; i < takeN; i++) o += (i ? ",[" : "[") + std::to_string(evs[i].w) + "," + std::to_string(evs[i].n) + "," + std::to_string(evs[i].v) + "," + std::to_string(evs[i].s) + "]";
+    return o + "]}";
+  }
+  // Play noted-down keys again onto a track; one undo step for all regions
+  bool playKeys(int t, const std::vector<KeyRegion>& regions, const Sampler& live, bool keep = false) {   // keep: part of the take just recorded, so Undo takes back both
+    if (t < 0 || t >= ST_TRACKS || stateA.load() == 2 || regions.empty()) return false;
+    int16_t* B = buf[t].load(); if (!B) return false;
+    alloc(t); int16_t* U = undo.load(); if (!U) return false;
+    int A = maxLen, Z = 0;
+    for (const auto& r : regions) { A = std::min(A, std::max(0, r.a)); Z = std::max(Z, std::min(maxLen, r.b)); }
+    if (Z <= A) return false;
+    const int curLen = len[t].load(); int oldLen = curLen;
+    auto save = [&](int a, int b) { std::memcpy(U + a, B + a, sizeof(int16_t) * (size_t)(b - a)); };
+    if (keep && undoT.load() == t) {
+      oldLen = undoLen;
+      if (A < undoA) save(A, undoA); else A = undoA;
+      if (Z > undoB) save(undoB, Z); else Z = undoB;
+    } else save(A, Z);
+    undoT.store(-1);
+    for (const auto& r : regions) {
+      Sampler kb(fs); kb.borrow(live);
+      const int a = std::max(0, r.a), b = std::min(maxLen, r.b), f = std::min(fadeN, (b - a) >> 1); size_t k = 0;
+      for (int i = r.ev.empty() ? a : std::min(a, r.ev[0].w); i < b; i++) {
+        while (k < r.ev.size() && r.ev[k].w <= i) { const KeyEv& e = r.ev[k++]; kb.setSound(e.s); if (e.n < 0) kb.allOff(); else kb.note(e.n, e.v); }
+        const double y = kb.process() * r.vol; if (i < a) continue;
+        const double gm = f > 0 ? std::min(1.0, std::min((double)(i - a) / f, (double)(b - i) / f)) : 1;
+        B[i] = q16(gm < 1 ? U[i] / 32768.0 * (1 - gm) + y * gm : y);
+      }
+    }
+    if (Z > curLen) len[t].store(Z);
+    undoA = A; undoB = Z; undoLen = oldLen; dirty.fetch_or(1 << t); undoT.store(t, std::memory_order_release);
+    return true;
+  }
+  // offline mixdown of the whole song plus a 2 s tail; only: one track alone (0..7) or the drums alone (8), at the level it has in the mix
+  std::vector<float> render(int only = -1) const {
     Studio r(fs, false);
     for (int t = 0; t < ST_TRACKS; t++) { r.buf[t].store(buf[t].load()); r.len[t].store(len[t].load()); r.tg[t] = tg[t]; r.g[t] = tg[t]; }
     r.drums[0] = drums[ddActive.load()]; r.ddActive.store(0);
     r.stepLen = stepLen; r.barLen = barLen; r.spb = spb; r.songEnd = songEnd; r.swing = swing; r.swingMode = swingMode;
     r.drOn = drOn; r.mute = mute; r.solo = solo; r.drT = drT; r.drG = drT; r.aud = 0; r.loop = false; r.L = 0;
     r.kit.bankA.store(kit.bankA.load());   // borrowed: r does not own it
+    if (only >= 0) {
+      r.mute = r.solo = 0;
+      for (int t = 0; t < ST_TRACKS; t++) r.tg[t] = r.g[t] = t == only ? vols[t] / 32768 : 0;
+      r.drOn = only == ST_TRACKS && drOn; r.drT = r.drG = r.drOn ? drT : 0;
+    }
     r.beginBlock();
     r.state = 1; r.pos = 0; r.startPos = 0; r.needSync = true;
     const int n = (int)std::floor(songEnd) + (int)std::floor(2 * fs);
     std::vector<float> out((size_t)n);
     for (int i = 0; i < n; i++) {
       double y = r.tick(0); const double ay = std::fabs(y);
-      if (ay > 0.8) y = (y > 0 ? 1 : -1) * (0.8 + 0.2 * std::tanh((ay - 0.8) / 0.2));
+      if (ay > 0.8 && only < 0) y = (y > 0 ? 1 : -1) * (0.8 + 0.2 * std::tanh((ay - 0.8) / 0.2));
       out[(size_t)i] = (float)y;
     }
     return out;
@@ -409,7 +456,7 @@ class Studio {
       if (s == 2) { finishTake(); state = 1; return; }
       const int t = a;
       if (t < 0 || t >= ST_TRACKS || !trk[t] || !undoP) return;
-      recT = t; recA = -1; recB = 0; recOldLen = len[t].load();
+      evN = 0; takeT.store(-1); recT = t; recA = -1; recB = 0; recOldLen = len[t].load();
       undoT.store(-1);
       if (s == 0) {
         startPos = pos; recStart = pos;
@@ -434,6 +481,7 @@ class Studio {
       if (recB > len[t].load()) len[t].store((int)recB);
       dirty.fetch_or(1 << t);
       undoT.store(t, std::memory_order_release);
+      takeA = (int)recA; takeB = (int)recB; takeN = evN; takeT.store(t, std::memory_order_release);
     }
     recT = -1; recA = -1;
   }
@@ -445,6 +493,7 @@ class Studio {
   SpscRing<Cmd2, 64> cmds;
   int16_t* trk[ST_TRACKS]; int16_t* undoP = nullptr;
   int state = 0; int64_t pos = 0, startPos = 0;
+  KeyEv evs[ST_MAX_EV]; int evN = 0; int takeA = 0, takeB = 0, takeN = 0; std::atomic<int> takeT{-1}; double vols[ST_TRACKS] = {0};
   int recT = -1; int64_t recStart = 0, recA = -1, recB = 0; int recOldLen = 0;
   double g[ST_TRACKS], tg[ST_TRACKS], drG = 0, drT = 0, sm;
   int64_t nextStep = 0; double nextT = 0; bool needSync = true;

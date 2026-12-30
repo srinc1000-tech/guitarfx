@@ -740,6 +740,8 @@ body[data-theme="bismuth"] .fstitle, body[data-theme="bismuth"] .probtn2 { color
 .kbbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; flex: none; overflow-x: auto; scrollbar-width: none; }
 .kbbar button { padding: 4px 9px; flex: none; }
 .kbsounds { display: flex; gap: 4px; }
+.kbbar select { padding: 4px 6px; min-height: 0; color: var(--text, #e6f4f1); }
+.kbbar label { flex: none; white-space: nowrap; }
 .kbbar input[type=range] { width: 80px; vertical-align: middle; }
 .kbkeys { flex: 1; position: relative; margin: 0 4px 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .kbk { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 6px 6px; }

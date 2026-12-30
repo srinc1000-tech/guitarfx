@@ -285,11 +285,11 @@ class MainActivity : Activity() {
     }
 
     /** Copies a WAV from the cache into Music/Loboto-Tone so it shows up in Files and music apps. */
-    private fun saveToMusic(tmp: File, name: String): Boolean = try {
+    private fun saveToMusic(tmp: File, name: String, folder: String = ""): Boolean = try {
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
-            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Loboto-Tone")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Loboto-Tone" + (if (folder.isEmpty()) "" else "/$folder"))
         }
         val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
         if (uri != null) {
@@ -471,6 +471,30 @@ class MainActivity : Activity() {
             val name = "$safe-${stamp()}.wav"
             val ok = secs > 0 && saveToMusic(tmp, name)
             return JSONObject().put("ok", ok).put("name", name).put("seconds", secs.toDouble()).toString()
+        }
+        @JavascriptInterface fun studioNotes(): String = NativeEngine.studioNotes()
+        /** regions: [{a, b, vol, ev: [[sample, note, velocity, sound], ...]}, ...] */
+        @JavascriptInterface fun studioPlayKeys(track: Int, regions: String, keep: Boolean): Boolean {
+            val rs = JSONArray(regions); val d = ArrayList<Int>(); val v = FloatArray(rs.length())
+            for (i in 0 until rs.length()) {
+                val r = rs.getJSONObject(i); val ev = r.getJSONArray("ev")
+                v[i] = r.getDouble("vol").toFloat(); d.add(r.getInt("a")); d.add(r.getInt("b")); d.add(ev.length())
+                for (k in 0 until ev.length()) { val e = ev.getJSONArray(k); for (j in 0..3) d.add(e.getInt(j)) }
+            }
+            return NativeEngine.studioPlayKeys(track, d.toIntArray(), v, keep)
+        }
+        /** parts: [{"only": 0..8, "name": "1-Piano"}, ...]; reports through window.onStems */
+        @JavascriptInterface fun studioStems(folder: String, parts: String) {
+            val ps = JSONArray(parts)
+            Thread {
+                var done = 0
+                for (i in 0 until ps.length()) {
+                    val x = ps.getJSONObject(i); val tmp = File(cacheDir, "stem.wav")
+                    val ok = try { NativeEngine.studioStem(tmp.absolutePath, x.getInt("only")) > 0 && saveToMusic(tmp, x.getString("name") + ".wav", folder) } catch (e: Exception) { false }
+                    if (ok) done++
+                    web.post { web.evaluateJavascript("window.onStems && window.onStems(${i + 1}, ${ps.length()}, $done)", null) }
+                }
+            }.start()
         }
         @JavascriptInterface fun exportLoop(bpm: Int): String {
             val tmp = File(cacheDir, "loop.wav")

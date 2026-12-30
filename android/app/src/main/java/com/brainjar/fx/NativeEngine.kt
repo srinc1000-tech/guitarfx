@@ -35,6 +35,11 @@ object NativeEngine {
     @JvmStatic external fun studioSave(dir: String, all: Boolean): Int
     @JvmStatic external fun studioLoad(dir: String, sampleRate: Int): Int
     @JvmStatic external fun studioExport(path: String): Float
+    /** the keys played during the last take, as JSON */
+    @JvmStatic external fun studioNotes(): String
+    @JvmStatic external fun studioPlayKeys(track: Int, data: IntArray, vols: FloatArray, keep: Boolean): Boolean
+    /** one track alone (0..7) or the drums alone (8) */
+    @JvmStatic external fun studioStem(path: String, only: Int): Float
 
     // must match enum Cmd in engine.hpp
     const val LOOP_MAIN = 1

@@ -448,6 +448,36 @@ JNIEXPORT jint JNICALL Java_com_brainjar_fx_NativeEngine_studioLoad(JNIEnv* env,
 }
 
 // mixdown of the whole song to a WAV file; returns seconds, or -1
+JNIEXPORT jstring JNICALL Java_com_brainjar_fx_NativeEngine_studioNotes(JNIEnv* env, jclass) {
+  std::lock_guard<std::mutex> lk(gLock);
+  return env->NewStringUTF(g.engine ? g.engine->st.takeNotes().c_str() : "null");
+}
+
+// data: for each region a, b, number of events, then 4 numbers per event; vols: one per region
+JNIEXPORT jboolean JNICALL Java_com_brainjar_fx_NativeEngine_studioPlayKeys(JNIEnv* env, jclass, jint t, jintArray data, jfloatArray vols, jboolean keep) {
+  std::lock_guard<std::mutex> lk(gLock);
+  if (!g.engine) return JNI_FALSE;
+  std::vector<jint> d((size_t)env->GetArrayLength(data)); if (!d.empty()) env->GetIntArrayRegion(data, 0, (jsize)d.size(), d.data());
+  std::vector<jfloat> v((size_t)env->GetArrayLength(vols)); if (!v.empty()) env->GetFloatArrayRegion(vols, 0, (jsize)v.size(), v.data());
+  std::vector<gfx::KeyRegion> R; size_t i = 0;
+  for (float vol : v) {
+    if (i + 3 > d.size()) return JNI_FALSE;
+    gfx::KeyRegion r; r.a = d[i]; r.b = d[i + 1]; r.vol = vol; const int n = d[i + 2]; i += 3;
+    if (n < 0 || i + (size_t)n * 4 > d.size()) return JNI_FALSE;
+    for (int k = 0; k < n; k++, i += 4) r.ev.push_back({d[i], d[i + 1], d[i + 2], d[i + 3]});
+    R.push_back(std::move(r));
+  }
+  return g.engine->st.playKeys(t, R, g.engine->kb, keep) ? JNI_TRUE : JNI_FALSE;
+}
+
+// one track alone (0..7) or the drums alone (8)
+JNIEXPORT jfloat JNICALL Java_com_brainjar_fx_NativeEngine_studioStem(JNIEnv* env, jclass, jstring path, jint only) {
+  std::vector<float> data; int sr = 48000;
+  { std::lock_guard<std::mutex> lk(gLock); if (!g.engine) return -1; data = g.engine->st.render(only); sr = (int)g.engine->sampleRate(); }
+  if (data.empty() || !writeWav(jstr(env, path).c_str(), data, sr)) return -1;
+  return (float)data.size() / (float)sr;
+}
+
 JNIEXPORT jfloat JNICALL Java_com_brainjar_fx_NativeEngine_studioExport(JNIEnv* env, jclass, jstring path) {
   std::lock_guard<std::mutex> lk(gLock);
   if (!g.engine) return -1;

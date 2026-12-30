@@ -285,11 +285,11 @@ struct SpscRing {
 };
 
 }  // namespace gfx
-#include "studio.hpp"
 #include "octaver.hpp"
 #include "neural.hpp"
 #include "synth.hpp"
 #include "sampler.hpp"
+#include "studio.hpp"
 namespace gfx {
 
 struct Meters {
@@ -742,8 +742,8 @@ class Engine {
 
   void handleCommand(int c) {
     if (c == CMD_TEST_RIFF) { testN = testN > 0 ? 0 : (int64_t)(8 * fs); return; }
-    if (c >= CMD_KB_ALLOFF) { kb.allOff(); return; }
-    if (c >= CMD_KB_NOTE) { const int k = c - CMD_KB_NOTE; kb.note(k / 128, k % 128); return; }
+    if (c >= CMD_KB_ALLOFF) { if (p[P_recSrc] != 0) st.logNote(-1, 0, kb.current()); kb.allOff(); return; }
+    if (c >= CMD_KB_NOTE) { const int k = c - CMD_KB_NOTE; if (p[P_recSrc] != 0) st.logNote(k / 128, k % 128, kb.current()); kb.note(k / 128, k % 128); return; }
     switch (c) {
       case CMD_LOOP_MAIN: case CMD_LOOP_STOP: case CMD_LOOP_UNDO: case CMD_LOOP_REDO: case CMD_LOOP_CLEAR: loopCommand(c); break;
       case CMD_REC_ON: recOn = true; break;

@@ -76,6 +76,12 @@ const BE = NATIVE ? {
     const r = JSON.parse(NativeAudio.studioExport(name));
     toast(r.ok ? `Song saved to Music › Loboto-Tone › ${r.name}` : 'Could not save the song', 4500);
   },
+  notes: async () => (NativeAudio.studioNotes ? JSON.parse(NativeAudio.studioNotes()) : null),
+  playKeys: async (t, regions, keep) => !!NativeAudio.studioPlayKeys(t, JSON.stringify(regions), !!keep),
+  saveTracks: (folder, parts) => new Promise((res) => {
+    window.onStems = (i, n, done) => { if (i < n) toast(`Saving track ${i + 1} of ${n}…`, 4000); else { toast(done === n ? `${n} files saved to Music › Loboto-Tone › ${folder}` : `Only ${done} of ${n} files could be saved. Is the phone full?`, 6000); res(done === n); } };
+    toast(`Saving track 1 of ${parts.length}…`, 4000); NativeAudio.studioStems(folder, JSON.stringify(parts));
+  }),
 } : {
   cmd: (c, a = 0) => send({ type: 'studio', cmd: c, arg: a }),
   drums: (pat, arr) => send({ type: 'studio', cmd: 'drums', pat: new Uint8Array(pat), arr: new Uint8Array(arr), n: arr.length }),
@@ -106,7 +112,35 @@ const BE = NATIVE ? {
     if (!m || !m.data) { toast('Could not render the song'); return; }
     download(encodeWav([m.data], ctx.sampleRate), `${name.replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/ /g, '-') || 'song'}-${stamp()}.wav`);
   },
+  notes: async () => { const m = await req({ cmd: 'notes' }); return m ? m.take : null; },
+  playKeys: async (t, regions, keep) => { const m = await req({ cmd: 'playKeys', t, regions, keep: !!keep }); return !!(m && m.ok); },
+  saveTracks: async (folder, parts) => {   // browsers only allow one download at a time: put them in one zip
+    const files = [];
+    for (let i = 0; i < parts.length; i++) {
+      toast(`Saving track ${i + 1} of ${parts.length}…`, 4000);
+      const m = await req({ cmd: 'export', only: parts[i].only }); if (!m || !m.data) { toast('Could not save the tracks'); return false; }
+      files.push({ name: `${folder}/${parts[i].name}.wav`, data: new Uint8Array(await encodeWav([m.data], ctx.sampleRate).arrayBuffer()) });
+    }
+    download(zip(files), folder + '.zip'); toast(`${parts.length} files saved in ${folder}.zip`, 5000); return true;
+  },
 };
+// a plain zip (stored, not squeezed: WAV hardly gets smaller)
+function zip(files) {
+  const T = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = T[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const now = new Date(), time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, date = (now.getFullYear() - 1980) << 9 | (now.getMonth() + 1) << 5 | now.getDate();
+  const out = [], dir = []; let at = 0;
+  for (const f of files) {
+    const nm = new TextEncoder().encode(f.name), c = crc(f.data), n = f.data.length;
+    const common = (v, o) => { v.setUint16(o, 20, true); v.setUint16(o + 2, 0x800, true); v.setUint16(o + 6, time, true); v.setUint16(o + 8, date, true); v.setUint32(o + 10, c, true); v.setUint32(o + 14, n, true); v.setUint32(o + 18, n, true); v.setUint16(o + 22, nm.length, true); };
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); common(h, 4); out.push(h.buffer, nm, f.data);
+    const d = new DataView(new ArrayBuffer(46)); d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); common(d, 6); d.setUint32(42, at, true); dir.push(d.buffer, nm);
+    at += 30 + nm.length + n;
+  }
+  const size = dir.reduce((s, x) => s + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
+  return new Blob([...out, ...dir, e.buffer], { type: 'application/zip' });
+}
 
 // ------------------------------------------------------------------ song state
 const S = {   // the song (saved as song.json)
@@ -116,6 +150,7 @@ const S = {   // the song (saved as song.json)
 };
 const state = { st: 0, pos: 0, lens: new Array(TRACKS).fill(0), undo: false, recT: -1, dirty: 0, max: 0, prevSt: 0 };
 const peaks = Array.from({ length: TRACKS }, () => '');
+let keysBefore = null;   // a track's keys before the last change, for Undo
 let open = false, uiRecStart = 0, saveTimer = 0, sr = 48000, autoLat = 0, editPat = 0, auditioning = false;
 
 const fs_ = () => (ctx && ctx.sampleRate) || sr;
@@ -134,6 +169,7 @@ function applyMeta(m) {
   S.arr = Array.isArray(m.arr) ? m.arr.slice(0, MAX_BARS) : autoArrange(S.bars);
   S.tracks = Array.from({ length: TRACKS }, (_, i) => ({ name: 'Track ' + (i + 1), vol: 0.8, ...(m.tracks && m.tracks[i]) }));
   for (const k of ['mute', 'solo', 'loop', 'drOn', 'drVol', 'swing', 'swingMode', 'arm', 'latAuto', 'latMs']) if (m[k] != null) S[k] = m[k];
+  keysBefore = null; renderQ();
   if (m.bpm) setParam('bpm', m.bpm); if (m.bpb) setParam('beatsPerBar', m.bpb);
   if (typeof setBpm === 'function' && m.bpm) setBpm(m.bpm);
   pushAll();
@@ -191,7 +227,8 @@ const root = H(`<div class="studio" id="studio" hidden>
       <div class="kbsounds" id="kbSounds"></div>
       <button id="kbOctDn" aria-label="Octave down">◀</button><span id="kbOct" class="small">C3</span><button id="kbOctUp" aria-label="Octave up">▶</button>
       <label class="small dim">Vol <input type="range" id="kbVol" min="0" max="1.5" step="0.05"></label>
-      <span class="small dim" id="kbSrc">Records the keys</span>
+      <label class="small dim">Quantize <select id="kbQ" aria-label="Quantize the keys on this track"><option value="0">Off</option><option value="4">1/4</option><option value="8">1/8</option><option value="16">1/16</option></select></label>
+      <button id="kbFeel" aria-label="How closely to quantize">Tight</button>
       <button id="kbClose" class="tb">✕</button>
     </div>
     <div class="kbkeys" id="kbKeys"></div>
@@ -214,11 +251,11 @@ const root = H(`<div class="studio" id="studio" hidden>
     <div class="dehead"><b>Songs</b><button id="stMenuClose" class="tb">Done</button></div>
     <div class="stmenubody">
       <div class="stcol">
-        <div class="strowbtns"><button id="stNew">New song</button><button id="stRename">Rename</button><button id="stExport">Save as WAV</button></div>
+        <div class="strowbtns"><button id="stNew">New song</button><button id="stRename">Rename</button><button id="stExport">Save as WAV</button><button id="stTracks">Save every track</button></div>
         <div class="strowbtns"><span class="dim small">Song length</span><button id="stLenDn">−</button><b id="stLen">16 bars</b><button id="stLenUp">+</button></div>
         <label class="small"><input type="checkbox" id="stLatAuto"> Line up recordings automatically <span class="dim" id="stLatInfo"></span></label>
         <label class="small dim" id="stLatRow">Recording delay fix <input type="range" id="stLatMs" min="0" max="300" step="1"> <span id="stLatVal">0 ms</span></label>
-        <p class="dim small">Recordings are made through your current pedal settings. Tap a lane to pick the track to record on, tap a bar in the drum lane to change its beat, and tap the ruler to move the playhead. Songs can be up to 5 minutes.</p>
+        <p class="dim small">Recordings are made through your current pedal settings. Tap a lane to pick the track to record on, tap a bar in the drum lane to change its beat, and tap the ruler to move the playhead. <b>Save every track</b> makes one WAV per track plus the drums, all the same length, for use in another music program. <b>Quantize</b> is in the 🎹 Keys bar and moves the keys you recorded on the chosen track onto the beat. Songs can be up to 5 minutes.</p>
       </div>
       <div class="stcol"><ul class="stsongs" id="stSongs"></ul></div>
     </div>
@@ -281,7 +318,7 @@ function renderHeads() {
 function armTrack(t) {
   if (t >= allowedTracks()) { needPro('Recording on all 8 tracks is part of Pro'); return; }
   if (state.st === 2) { toast('Stop recording first'); return; }
-  S.arm = t; setParam('stArm', t); renderHeads(); draw(); scheduleSave();
+  S.arm = t; setParam('stArm', t); renderHeads(); renderQ(); draw(); scheduleSave();
 }
 function trackMenu(t) {
   if (t >= allowedTracks()) { needPro('Recording on all 8 tracks is part of Pro'); return; }
@@ -291,7 +328,7 @@ function trackMenu(t) {
   if (choice.trim().toUpperCase() === 'DELETE') {
     if (!has) return;
     if (state.st === 2 && state.recT === t) { toast('Stop recording first'); return; }
-    BE.cmd('clear', t); peaks[t] = ''; state.lens[t] = 0; draw(); scheduleSave(true); toast(`${S.tracks[t].name} erased`);
+    BE.cmd('clear', t); peaks[t] = ''; state.lens[t] = 0; S.tracks[t].keys = null; keysBefore = null; renderQ(); draw(); scheduleSave(true); toast(`${S.tracks[t].name} erased`);
   } else if (choice.trim()) { S.tracks[t].name = choice.trim().slice(0, 24); renderHeads(); scheduleSave(); }
 }
 
@@ -475,7 +512,7 @@ function onMeter(st, m) {
   }
   if (prev === 2 && state.st !== 2) {   // a take just finished
     const t = S.arm; refreshPeaks(t, true).then(() => { layout(); });
-    scheduleSave();
+    takeDone(t);
   }
   if (state.st === 2 || state.st === 1) {
     const bl = barLen(), needBars = Math.ceil(Math.max(0, state.pos) / bl);
@@ -582,7 +619,7 @@ async function openSong(name) {
   state.pos = 0; renderHeads(); await refreshAll(); renderSongs();
   q('stMenu').hidden = true; toast(`Opened ${name}`);
 }
-q('stSong').addEventListener('click', () => { q('stMenu').hidden = false; q('stLen').textContent = S.bars + ' bars'; renderLat(); renderSongs(); });
+q('stSong').addEventListener('click', () => { if (kbOpen) closeKeys(); q('stMenu').hidden = false; q('stLen').textContent = S.bars + ' bars'; renderLat(); renderSongs(); });
 q('stMore').addEventListener('click', () => q('stSong').click());
 q('stMenuClose').addEventListener('click', () => { q('stMenu').hidden = true; });
 q('stNew').addEventListener('click', () => newSong());
@@ -597,6 +634,16 @@ q('stExport').addEventListener('click', async () => {
   if (!ensureAudio()) return;
   if (!tracksHaveAudio() && !S.drOn) { toast('Nothing to save yet'); return; }
   toast('Mixing the song…', 1500); await BE.exportWav(S.name);
+});
+q('stTracks').addEventListener('click', async () => {
+  if (!ensureAudio()) return;
+  if (state.st === 2) { toast('Stop recording first'); return; }
+  const clean = (s) => s.replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/ /g, '-'), parts = [];
+  S.tracks.forEach((t, i) => { if (state.lens[i] > 0) parts.push({ only: i, name: `${i + 1}-${clean(t.name) || 'Track'}` }); });
+  if (S.drOn && S.drVol > 0) parts.push({ only: TRACKS, name: 'Drums' });
+  if (!parts.length) { toast('Nothing to save yet'); return; }
+  const b = q('stTracks'); b.disabled = true;
+  try { await BE.saveTracks(`${clean(S.name) || 'song'}-${Math.round(params.bpm)}bpm-tracks-${stamp().slice(0, 16)}`, parts); } finally { b.disabled = false; }
 });
 q('stLenDn').addEventListener('click', () => setLength(S.bars - 1));
 q('stLenUp').addEventListener('click', () => setLength(S.bars + 1));
@@ -615,7 +662,8 @@ q('stUndo').addEventListener('click', async () => {
   if (!state.undo || state.st !== 0) return;
   BE.cmd('undo'); const t = S.arm;
   setTimeout(async () => { for (let k = 0; k < TRACKS; k++) await refreshPeaks(k, true); layout(); scheduleSave(); }, 120);
-  toast('Last take undone', 1500); void t;
+  if (keysBefore) { S.tracks[keysBefore.t].keys = keysBefore.keys; S.tracks[keysBefore.t].q = keysBefore.q; S.tracks[keysBefore.t].loose = keysBefore.loose; keysBefore = null; renderQ(); }
+  toast('Undone', 1500); void t;
 });
 q('stLoopBtn').addEventListener('click', () => { S.loop = !S.loop; setParam('stLoop', S.loop ? 1 : 0); renderHeads(); scheduleSave(); });
 q('stClickBtn').addEventListener('click', () => { const c = document.getElementById('metroOn'); if (c) { c.checked = !c.checked; c.dispatchEvent(new Event('change')); } else setParam('metroOn', !params.metroOn); renderHeads(); });
@@ -708,6 +756,96 @@ async function kbPrepare(i) {
   } catch (e) { kbState[i] = 0; }
   if (kbOpen) renderKbSounds();
 }
+// ------------------------------------------------------------------ quantize: keys are kept as notes next to their sound
+// S.tracks[t].keys = [{ a, b, step, vol, n: [[start, length, note, velocity, sound], ...] }], all times in seconds as they were played.
+// S.tracks[t].q = 0 / 4 / 8 / 16 and .loose say how they sound now; the notes themselves never change, so Off brings the playing back.
+const r5 = (x) => Math.round(x * 1e5) / 1e5;
+// cut [A, B) out of a track's keys: something else was recorded there
+function cutKeys(keys, A, B) {
+  const out = [];
+  for (const r of keys || []) {
+    if (r.b <= A || r.a >= B) { out.push(r); continue; }
+    if (r.a < A - 0.02) out.push({ ...r, b: A, n: r.n.filter((e) => e[0] < A) });
+    if (r.b > B + 0.02) out.push({ ...r, a: B, n: r.n.filter((e) => e[0] + e[1] > B) });
+  }
+  return out.filter((r) => r.n.length);
+}
+async function takeDone(t) {
+  const tr = S.tracks[t]; keysBefore = { t, keys: tr.keys || null, q: tr.q || 0, loose: !!tr.loose };
+  const k = await BE.notes();
+  if (k && k.t === t) {
+    const f = fs_(), a = k.a / f, b = k.b / f, step = beatLen() / 4 / f, notes = [], on = new Map();
+    const end = (n, at) => { const e = on.get(n); if (e) { e[1] = r5(Math.max(0.005, at - e[0])); on.delete(n); } };
+    for (const [w, n, v, s] of k.ev) {
+      const at = w / f;
+      if (n < 0) { for (const m of [...on.keys()]) end(m, at); continue; }
+      end(n, at); if (v > 0) { const e = [r5(at), 0, n, v, s]; on.set(n, e); notes.push(e); }
+    }
+    for (const n of [...on.keys()]) end(n, b);
+    const mine = notes.filter((e) => e[0] + e[1] > a && e[0] > a - 2 * step);   // a key pressed just before bar one still counts
+    tr.keys = cutKeys(tr.keys, a, b);
+    if (mine.length) {
+      tr.keys.push({ a: r5(a), b: r5(b), step, vol: params.kbVol, n: mine });
+      if (tr.q) { const undo = keysBefore; await applyQ(t, true); keysBefore = undo; toast(`Quantized to 1/${tr.q}`, 1500); }
+    }
+    renderQ();
+  }
+  scheduleSave();
+}
+function quantized(r, q, loose) {
+  const span = 16 / q, amt = loose ? 0.6 : 1, L = r.step;
+  let n = r.n.map(([on, len, m, v, s]) => {
+    if (q && on > r.a - span / 2 * L) {
+      const k0 = Math.round(on / L / span) * span; let best = k0;   // the grid swings along with the drums
+      for (const k of [k0 - span, k0 + span]) if (k >= 0 && Math.abs(swung(k) * L - on) < Math.abs(swung(best) * L - on)) best = k;
+      let to = on + (swung(best) * L - on) * amt; if (to < r.a) to = r.a; if (to > r.b - 0.03) to = on;
+      on = to;
+    }
+    return [on, len, m, v, s];
+  }).sort((x, y) => x[0] - y[0]);
+  if (q) n = n.filter((e, i) => !n.some((o, j) => j !== i && o[2] === e[2] && Math.abs(o[0] - e[0]) < 0.004 && (o[3] > e[3] || (o[3] === e[3] && j < i))));   // the same key twice on one spot
+  const ev = [], f = fs_();
+  n.forEach((e, i) => {
+    let off = e[0] + e[1]; const nx = n.find((o, j) => j > i && o[2] === e[2]); if (nx && off > nx[0]) off = nx[0];
+    ev.push([Math.round(e[0] * f), e[2], e[3], e[4]], [Math.round(off * f), e[2], 0, e[4]]);
+  });
+  return ev.sort((x, y) => x[0] - y[0] || (x[2] > 0) - (y[2] > 0));
+}
+// where 16th number k falls with the song's swing (as in the engine)
+function swung(k) {
+  if (S.swing <= 0) return k;
+  const r = 0.5 + S.swing / 6, span = S.swingMode ? 4 : 2, base = Math.floor(k / span) * span, u = (k - base) / span;
+  return base + (u < 0.5 ? u * 2 * r : r + (u - 0.5) * 2 * (1 - r)) * span;
+}
+async function applyQ(t, quiet) {
+  const tr = S.tracks[t], f = fs_(); if (!tr.keys || !tr.keys.length) return false;
+  for (const s of new Set(tr.keys.flatMap((r) => r.n.map((e) => e[4])))) for (let i = 0; i < 40 && kbState[s] !== 2; i++) { kbPrepare(s); if (kbState[s] === 2) break; await new Promise((r) => setTimeout(r, 150)); }
+  const ok = await BE.playKeys(t, tr.keys.map((r) => ({ a: Math.round(r.a * f), b: Math.round(r.b * f), vol: r.vol, ev: quantized(r, tr.q || 0, tr.loose) })), quiet);
+  if (!ok) { if (!quiet) toast('Could not quantize that track'); return false; }
+  await refreshPeaks(t, true); layout(); scheduleSave(); return true;
+}
+function renderQ() {
+  const e = document.getElementById('kbQ'); if (!e) return;
+  const t = S.tracks[S.arm] || {}; e.value = String(t.q || 0);
+  const b = document.getElementById('kbFeel'); b.textContent = t.loose ? 'Natural' : 'Tight'; b.disabled = !t.q;
+}
+let qBusy = false;
+async function setQ(q_, loose) {
+  const t = S.arm, tr = S.tracks[t];
+  if (qBusy) { renderQ(); return; }
+  if (state.st === 2) { toast('Stop recording first'); renderQ(); return; }
+  const before = { t, keys: tr.keys || null, q: tr.q || 0, loose: !!tr.loose };
+  tr.q = q_; tr.loose = loose; renderQ();
+  if (!tr.keys || !tr.keys.length) { toast(q_ ? (state.lens[t] > 0 ? `${tr.name} has no keys to move. New keys you record on it will snap to 1/${q_}` : `Keys you record on ${tr.name} will snap to 1/${q_}`) : 'Quantize is off for this track', 3500); scheduleSave(); return; }
+  qBusy = true;
+  try {
+    if (await applyQ(t)) { keysBefore = before; toast(q_ ? `${tr.name} snapped to 1/${q_}${loose ? ', keeping some of your feel' : ''}` : `${tr.name} is back to how you played it`, 2500); }
+    else { tr.q = before.q; tr.loose = before.loose; renderQ(); }
+  } finally { qBusy = false; }
+}
+q('kbQ').addEventListener('change', (e) => setQ(+e.target.value, !!S.tracks[S.arm].loose));
+q('kbFeel').addEventListener('click', () => setQ(S.tracks[S.arm].q || 0, !S.tracks[S.arm].loose));
+
 let kbOpen = false, kbOct = store.get('gfx.kbOct', 4);
 const held = new Map();   // pointerId -> note
 function kbSend(note, vel) {
@@ -769,7 +907,7 @@ function openKeys() {
   setParam('recSrc', 1); q('kbVol').value = params.kbVol;
   if (NATIVE && NativeAudio.kbLoaded) kbState.forEach((s, i) => { if (s === 2 && !NativeAudio.kbLoaded(i)) kbState[i] = 0; });
   kbPrepare(params.kbSound | 0);
-  renderKbSounds(); buildKeys();
+  renderKbSounds(); buildKeys(); renderQ();
   root.classList.add('keys');
 }
 function closeKeys() {

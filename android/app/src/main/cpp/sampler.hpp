@@ -26,7 +26,10 @@ class Sampler {
     for (auto& p : inst) p.store(nullptr);
     atkInc = 1 / (0.002 * fs);
   }
-  ~Sampler() { for (auto& p : inst) delete p.load(); }
+  ~Sampler() { if (!borrowed) for (auto& p : inst) delete p.load(); }
+  // use the instruments another sampler owns (for replaying keys offline)
+  void borrow(const Sampler& o) { borrowed = true; for (int i = 0; i < SMP_NSOUNDS; i++) inst[i].store(o.inst[i].load()); }
+  int current() const { return sound; }
   Sampler(const Sampler&) = delete;
 
   // UI thread: returns false if that sound was already loaded
@@ -92,6 +95,7 @@ class Sampler {
   }
 
  private:
+  bool borrowed = false;
   struct Voice { bool on = false; int note = 0, stage = 0; double env = 0; long age = 0; const int16_t* d = nullptr; int base = 0, n = 0, ls = 0, le = 0; double pos = 0, step = 1, g = 0, lpA = 1, lp = 0, relC = 0; };
   static double at(const Voice& v, long j) {
     if (v.le > 0 && j >= v.le) j -= v.le - v.ls;
